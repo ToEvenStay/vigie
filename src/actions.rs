@@ -1,6 +1,7 @@
 //! Arrêter un serveur et trouver son URL. Ces fonctions peuvent attendre :
 //! l'interface les appelle hors du thread principal.
 
+use crate::lang::t;
 use crate::scan::{Port, Server};
 use crate::sys::{self, Proc};
 use std::io::{Read, Write};
@@ -42,7 +43,7 @@ fn stop_tree(root: Proc, grace: Duration) -> Result<(), String> {
         return Ok(());
     }
     let left: Vec<String> = targets.iter().filter(|p| alive(p)).map(|p| p.pid.to_string()).collect();
-    Err(format!("Processus toujours actifs : {}.", left.join(", ")))
+    Err(format!("{} {}", t("Processus toujours actifs :", "Processes still running:"), left.join(", ")))
 }
 
 /// La racine puis tous ses descendants, sans jamais inclure Vigie.
@@ -126,7 +127,11 @@ fn speaks_tls(port: &Port) -> bool {
 pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     match Command::new("/usr/bin/open").arg(target).status() {
         Ok(status) if status.success() => Ok(()),
-        _ => Err(format!("macOS n'a pas pu ouvrir {}.", target.to_string_lossy())),
+        _ => Err(format!(
+            "{} {}",
+            t("macOS n'a pas pu ouvrir", "macOS could not open"),
+            target.to_string_lossy()
+        )),
     }
 }
 

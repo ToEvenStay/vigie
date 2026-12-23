@@ -1,8 +1,9 @@
 //! Interface : icône de barre de menus et fenêtre, dans un seul processus.
 
 use crate::actions;
+use crate::lang::{self, t};
 use crate::scan::{self, Port, Server};
-use crate::{menu, window};
+use crate::{login, menu, window};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -18,6 +19,9 @@ use objc2_foundation::{NSInteger, NSNotification, NSObject, NSObjectProtocol, NS
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Page de Vigie, où trouver la dernière version.
+const WEBSITE: &str = "https://vigie.toevenstay.com";
 
 /// Intervalle entre deux scans, en secondes. L'ouverture du menu en déclenche
 /// toujours un : l'intervalle long ne concerne que le compteur de l'icône.
@@ -155,6 +159,18 @@ define_class!(
             }
         }
 
+        #[unsafe(method(toggleLogin:))]
+        fn toggle_login(&self, _: Option<&AnyObject>) {
+            if let Err(message) = login::toggle() {
+                self.alert(t("Réglage impossible", "Could not change this setting"), &message);
+            }
+        }
+
+        #[unsafe(method(openWebsite:))]
+        fn open_website(&self, _: Option<&AnyObject>) {
+            background(|| actions::open(WEBSITE.as_ref()));
+        }
+
         #[unsafe(method(stopAll:))]
         fn stop_all(&self, _: Option<&AnyObject>) {
             // La liste est figée avant la question : on n'arrête que ce qui a été montré.
@@ -189,7 +205,7 @@ impl Delegate {
         if let Some(button) = item.button(mtm) {
             let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
                 ns_string!("server.rack"),
-                Some(ns_string!("Serveurs de développement")),
+                Some(&NSString::from_str(t("Serveurs de développement", "Dev servers"))),
             );
             button.setImage(image.as_deref());
             button.setImagePosition(NSCellImagePosition::ImageLeading);
@@ -200,7 +216,13 @@ impl Delegate {
         item.setMenu(Some(&menu));
         let _ = self.ivars().status_item.set(item);
 
-        self.show_window();
+        // Ouverte avec la session, l'app reste discrète : l'icône suffit.
+        if login::launched_at_login() {
+            self.refresh();
+            self.schedule(REFRESH_HIDDEN);
+        } else {
+            self.show_window();
+        }
     }
 
     fn show_window(&self) {
@@ -286,7 +308,11 @@ impl Delegate {
                 app.refresh();
                 app.draw();
                 if let Err(message) = result {
-                    app.alert(&format!("« {} » n'a pas pu être arrêté", server.project), &message);
+                    let title = match lang::french() {
+                        true => format!("« {} » n'a pas pu être arrêté", server.project),
+                        false => format!("“{}” could not be stopped", server.project),
+                    };
+                    app.alert(&title, &message);
                 }
             });
         });
@@ -297,15 +323,18 @@ impl Delegate {
             servers.iter().map(|s| format!("{} ({})", s.project, s.ports[0].address())).collect();
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(&match servers.len() {
-            1 => "Arrêter le serveur ?".to_owned(),
-            n => format!("Arrêter les {n} serveurs ?"),
+            1 => t("Arrêter le serveur ?", "Stop the server?").to_owned(),
+            n if lang::french() => format!("Arrêter les {n} serveurs ?"),
+            n => format!("Stop all {n} servers?"),
         }));
         alert.setInformativeText(&NSString::from_str(&list.join("\n")));
-        let stop = alert.addButtonWithTitle(ns_string!("Tout arrêter"));
+        let stop = alert.addButtonWithTitle(&NSString::from_str(t("Tout arrêter", "Stop all")));
         stop.setHasDestructiveAction(true);
         // Entrée ne doit pas tout arrêter par réflexe ; Échap annule.
         stop.setKeyEquivalent(ns_string!(""));
-        alert.addButtonWithTitle(ns_string!("Annuler")).setKeyEquivalent(ns_string!("\u{1b}"));
+        alert
+            .addButtonWithTitle(&NSString::from_str(t("Annuler", "Cancel")))
+            .setKeyEquivalent(ns_string!("\u{1b}"));
         NSApplication::sharedApplication(self.mtm()).activate();
         alert.runModal() == NSAlertFirstButtonReturn
     }
@@ -342,21 +371,7 @@ pub fn details(server: &Server) -> String {
 }
 
 pub fn uptime(server: &Server) -> String {
-    let secs = now_secs().saturating_sub(server.main.started_us / 1_000_000);
-    match (secs / 86400, secs / 3600 % 24, secs / 60 % 60) {
-        (0, 0, 0) => "à l'instant".into(),
-        (0, 0, m) => format!("depuis {m} min"),
-        (0, h, m) => format!("depuis {h} h {m:02}"),
-        (d, h, _) => format!("depuis {d} j {h} h"),
-    }
-}
-
-pub fn count_label(count: usize) -> String {
-    match count {
-        0 => "Aucun serveur en cours".into(),
-        1 => "1 serveur en cours".into(),
-        n => format!("{n} serveurs en cours"),
-    }
+    lang::uptime(now_secs().saturating_sub(server.main.started_us / 1_000_000))
 }
 
 fn now_secs() -> u64 {
@@ -374,7 +389,7 @@ fn copy(text: &str) {
 fn background(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     std::thread::spawn(move || {
         if let Err(message) = work() {
-            on_main(move |app| app.alert("Ouverture impossible", &message));
+            on_main(move |app| app.alert(t("Ouverture impossible", "Could not open"), &message));
         }
     });
 }

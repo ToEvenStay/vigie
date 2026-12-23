@@ -1,6 +1,7 @@
 //! Fenêtre : un serveur par ligne, avec ses adresses et un bouton d'arrêt.
 
-use crate::app::{Delegate, count_label, details, tag, uptime};
+use crate::app::{Delegate, details, tag, uptime};
+use crate::lang::{self, t};
 use crate::scan::Server;
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
@@ -36,7 +37,7 @@ impl Window {
         table.setRowHeight(ROW_HEIGHT);
         table.setStyle(NSTableViewStyle::Inset);
         table.setUsesAlternatingRowBackgroundColors(true);
-        table.setAccessibilityLabel(Some(ns_string!("Serveurs de développement")));
+        table.setAccessibilityLabel(Some(&NSString::from_str(t("Serveurs de développement", "Dev servers"))));
         // SAFETY: le délégué vit autant que l'application.
         unsafe {
             table.setDataSource(Some(ProtocolObject::from_ref(delegate)));
@@ -80,7 +81,7 @@ impl Window {
     }
 
     pub fn reload(&self, count: usize) {
-        self.window.setSubtitle(&NSString::from_str(&count_label(count)));
+        self.window.setSubtitle(&NSString::from_str(&lang::count(count)));
         self.empty.setHidden(count > 0);
         self.table.sizeLastColumnToFit();
         self.table.reloadData();
@@ -88,8 +89,13 @@ impl Window {
 }
 
 fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
-    let title = label("Aucun serveur de développement", 15.0, true, mtm);
-    let hint = label("Lancez-en un : il apparaîtra ici tout seul.", 12.0, false, mtm);
+    let title = label(t("Aucun serveur de développement", "No dev servers running"), 15.0, true, mtm);
+    let hint = label(
+        t("Lancez-en un : il apparaîtra ici tout seul.", "Start one and it will show up here."),
+        12.0,
+        false,
+        mtm,
+    );
     let stack = stack(&[&title, &hint], NSUserInterfaceLayoutOrientation::Vertical, 4.0, mtm);
     stack.setTranslatesAutoresizingMaskIntoConstraints(false);
     stack
@@ -118,7 +124,7 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
 
     let add = |view: &NSView| row.addView_inGravity(view, NSStackViewGravity::Trailing);
     if stopping {
-        add(&label("Arrêt en cours…", 12.0, false, mtm));
+        add(&label(t("Arrêt en cours…", "Stopping…"), 12.0, false, mtm));
         return Retained::into_super(row);
     }
     for port in &server.ports {
@@ -127,22 +133,26 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
             let open = button(delegate, &address, sel!(openPort:), tag(server, port.number));
             open.setImage(symbol("arrow.up.right", "").as_deref());
             open.setImagePosition(NSCellImagePosition::ImageTrailing);
-            open.setToolTip(Some(&NSString::from_str(&format!("Ouvrir {address} dans le navigateur"))));
+            open.setToolTip(Some(&NSString::from_str(&format!("{} {address}", t("Ouvrir", "Open")))));
             add(&open);
         } else {
             add(&label(&address, 12.0, false, mtm));
         }
     }
     let copy = button(delegate, "", sel!(copyPort:), tag(server, server.ports[0].number));
-    let hint = format!("Copier l'adresse {}", server.ports[0].address());
+    let hint = format!("{} {}", t("Copier l'adresse", "Copy address"), server.ports[0].address());
     copy.setImage(symbol("doc.on.doc", &hint).as_deref());
     copy.setImagePosition(NSCellImagePosition::ImageOnly);
     copy.setToolTip(Some(&NSString::from_str(&hint)));
     add(&copy);
 
-    let stop = button(delegate, "Arrêter", sel!(stopServer:), tag(server, 0));
+    let stop = button(delegate, t("Arrêter", "Stop"), sel!(stopServer:), tag(server, 0));
     stop.setHasDestructiveAction(true);
-    stop.setAccessibilityLabel(Some(&NSString::from_str(&format!("Arrêter {}", server.project))));
+    stop.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+        "{} {}",
+        t("Arrêter", "Stop"),
+        server.project
+    ))));
     add(&stop);
     Retained::into_super(row)
 }

@@ -2,18 +2,22 @@
 
 mod actions;
 mod app;
+mod lang;
+mod login;
 mod menu;
 mod scan;
 mod sys;
 mod window;
 
+use lang::t;
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("--liste") => list(),
-        Some("--aide" | "--help" | "-h") => {
-            println!(
-                "vigie           ouvre l'application\nvigie --liste   liste les serveurs dans le terminal"
-            );
+        Some("--list" | "--liste") => list(),
+        Some("--version" | "-V") => println!("vigie {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "--aide" | "-h") => {
+            println!("vigie          {}", t("ouvre l'application", "open the app"));
+            println!("vigie --list   {}", t("liste les serveurs ici", "list servers here"));
         }
         _ => app::run(),
     }
@@ -25,5 +29,5 @@ fn list() {
         let ports: Vec<String> = s.ports.iter().map(scan::Port::address).collect();
         println!("{:<20} {:<32} {} · {}", s.project, ports.join(", "), app::details(s), app::uptime(s));
     }
-    println!("{}", app::count_label(servers.len()));
+    println!("{}", lang::count(servers.len()));
 }

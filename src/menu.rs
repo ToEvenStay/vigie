@@ -1,18 +1,20 @@
 //! Menu de l'icône de barre de menus, et menu principal de l'application.
 
-use crate::app::{Delegate, count_label, details, tag, uptime};
+use crate::app::{Delegate, details, tag, uptime};
+use crate::lang::{self, t};
+use crate::login;
 use crate::scan::Server;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{NSMenu, NSMenuItem};
+use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
 use objc2_foundation::NSString;
 use std::collections::HashSet;
 
 pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &HashSet<i32>) {
     let mtm = target.mtm();
     menu.removeAllItems();
-    let header = NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(&count_label(servers.len())), mtm);
+    let header = NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(&lang::count(servers.len())), mtm);
     menu.addItem(&header);
 
     for server in servers {
@@ -20,7 +22,7 @@ pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &Has
         let ports: Vec<String> = server.ports.iter().map(|p| format!(":{}", p.number)).collect();
         let entry = item(&format!("{}  {}", server.project, ports.join(" ")), None, "", mtm);
         let subtitle = if stopping {
-            "Arrêt en cours…".into()
+            t("Arrêt en cours…", "Stopping…").into()
         } else {
             format!("{} · {}", details(server), uptime(server))
         };
@@ -31,12 +33,26 @@ pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &Has
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&action(target, "Afficher la fenêtre", sel!(showWindow:), ""));
-    let stop_all = action(target, "Tout arrêter…", sel!(stopAll:), "");
+    menu.addItem(&action(target, t("Afficher la fenêtre", "Show window"), sel!(showWindow:), ""));
+    let stop_all = action(target, t("Tout arrêter…", "Stop all…"), sel!(stopAll:), "");
     stop_all.setEnabled(!servers.is_empty());
     menu.addItem(&stop_all);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&item("Quitter Vigie", Some(sel!(terminate:)), "q", mtm));
+    menu.addItem(&login_item(target));
+    menu.addItem(&website_item(target));
+    menu.addItem(&item(t("Quitter Vigie", "Quit Vigie"), Some(sel!(terminate:)), "q", mtm));
+}
+
+fn login_item(target: &Delegate) -> Retained<NSMenuItem> {
+    let title = t("Ouvrir au démarrage du Mac", "Open at login");
+    let item = action(target, title, sel!(toggleLogin:), "");
+    item.setState(if login::enabled() { NSControlStateValueOn } else { NSControlStateValueOff });
+    item
+}
+
+fn website_item(target: &Delegate) -> Retained<NSMenuItem> {
+    let title = t("Site et mises à jour", "Website and updates");
+    action(target, title, sel!(openWebsite:), "")
 }
 
 fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
@@ -49,15 +65,19 @@ fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
     };
     if server.web {
         for port in &server.ports {
-            add(&format!("Ouvrir {}", port.address()), sel!(openPort:), port.number);
+            add(&format!("{} {}", t("Ouvrir", "Open"), port.address()), sel!(openPort:), port.number);
         }
     }
     for port in &server.ports {
-        add(&format!("Copier l'adresse {}", port.address()), sel!(copyPort:), port.number);
+        add(
+            &format!("{} {}", t("Copier l'adresse", "Copy address"), port.address()),
+            sel!(copyPort:),
+            port.number,
+        );
     }
-    add("Ouvrir le dossier", sel!(openFolder:), 0);
+    add(t("Ouvrir le dossier", "Open folder"), sel!(openFolder:), 0);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add("Arrêter", sel!(stopServer:), 0);
+    add(t("Arrêter", "Stop"), sel!(stopServer:), 0);
     menu
 }
 
@@ -75,23 +95,26 @@ pub fn main_menu(target: &Delegate) -> Retained<NSMenu> {
     add(
         "Vigie",
         &[
-            item("Masquer Vigie", Some(sel!(hide:)), "h", mtm),
+            item(t("À propos de Vigie", "About Vigie"), Some(sel!(orderFrontStandardAboutPanel:)), "", mtm),
+            website_item(target),
             NSMenuItem::separatorItem(mtm),
-            item("Quitter Vigie", Some(sel!(terminate:)), "q", mtm),
+            item(t("Masquer Vigie", "Hide Vigie"), Some(sel!(hide:)), "h", mtm),
+            NSMenuItem::separatorItem(mtm),
+            item(t("Quitter Vigie", "Quit Vigie"), Some(sel!(terminate:)), "q", mtm),
         ],
     );
     add(
-        "Serveurs",
+        t("Serveurs", "Servers"),
         &[
-            action(target, "Actualiser", sel!(refreshNow:), "r"),
-            action(target, "Tout arrêter…", sel!(stopAll:), ""),
+            action(target, t("Actualiser", "Refresh"), sel!(refreshNow:), "r"),
+            action(target, t("Tout arrêter…", "Stop all…"), sel!(stopAll:), ""),
         ],
     );
     add(
-        "Fenêtre",
+        t("Fenêtre", "Window"),
         &[
-            item("Placer dans le Dock", Some(sel!(performMiniaturize:)), "m", mtm),
-            item("Fermer", Some(sel!(performClose:)), "w", mtm),
+            item(t("Placer dans le Dock", "Minimize"), Some(sel!(performMiniaturize:)), "m", mtm),
+            item(t("Fermer", "Close"), Some(sel!(performClose:)), "w", mtm),
         ],
     );
     bar

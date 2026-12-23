@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vigie: your local dev servers, one click away</title>
+<meta name="description" content="A small, free and open source macOS app that shows the dev servers running on your Mac, opens them and stops them.">
+<link rel="canonical" href="https://vigie.toevenstay.com/en/">
+<link rel="alternate" hreflang="fr" href="https://vigie.toevenstay.com/">
+<link rel="alternate" hreflang="en" href="https://vigie.toevenstay.com/en/">
+<link rel="alternate" hreflang="x-default" href="https://vigie.toevenstay.com/en/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Vigie: your local dev servers, one click away">
+<meta property="og:description" content="A small, free and open source macOS app that shows the dev servers running on your Mac, opens them and stops them.">
+<meta property="og:url" content="https://vigie.toevenstay.com/en/">
+<meta property="og:image" content="https://vigie.toevenstay.com/og-en.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#123a8c">
+<link rel="icon" href="/icon.png" type="image/png">
+<link rel="preload" href="/fonts/albert-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg hidden>
+<symbol id="v" viewBox="0 0 40 30"><path fill="#fff" d="M0 0h40v30H0z"/><path stroke="#d6262f" stroke-width="6.5" d="m0 0 40 30M40 0 0 30"/></symbol>
+<symbol id="i" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><circle cx="20" cy="15" r="8" fill="#0d1a38"/></symbol>
+<symbol id="g" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><path fill="#2a62d4" d="M6.67 0h6.66v30H6.67zM20 0h6.67v30H20zM33.33 0H40v30h-6.67z"/></symbol>
+<symbol id="e" viewBox="0 0 40 30"><path fill="#2a62d4" d="M0 0h40v15H0z"/><path fill="#d6262f" d="M0 15h40v15H0z"/></symbol>
+<symbol id="arrow" viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 10 10 2M4 2h6v6"/></symbol>
+<symbol id="down" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10m-4.5-4L10 13.5 14.500 9M3.500 17h13"/></symbol>
+</svg>
+<div class="sea">
+<header class="wrap nav">
+<a class="brand" href="/en/"><img src="/icon.png" alt="" width="32" height="32">Vigie</a>
+<a class="wide" href="#install">Install</a>
+<a class="wide" href="https://github.com/ToEvenStay/vigie">Source code</a>
+<a href="/" hreflang="fr" lang="fr">Français</a>
+</header>
+<main id="main" class="wrap hero">
+<div>
+<h1>A lookout for your ports.</h1>
+<p class="lead">Vigie shows every dev server running on your Mac. One click to open it, one click to stop it.</p>
+<p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Install on Mac</a><a href="https://github.com/ToEvenStay/vigie">View the code</a></p>
+<p class="note">Free and open source. Apple Silicon Macs, macOS 14.4 or later.</p>
+</div>
+<section class="demo" aria-label="Vigie demo" data-many="% servers running" data-one="1 server running" data-none="No servers running" data-stopping="Stopping…" data-stopped="“%” has stopped and its flag is down." data-opened="In the app, % would open in your browser." data-hint="A demo: stop a server and its flag comes down.">
+<div class="window">
+<div class="bar"><i></i><i></i><i></i><span>Vigie – <span data-count>5 servers running</span></span></div>
+<div class="body">
+<ul class="rows">
+<li class="server flag-0" data-name="shop"><svg class="flag" aria-hidden="true"><use href="#v"/></svg><span class="who"><b>shop</b><span>Next.js · main · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop shop">Stop</button></li>
+<li class="server flag-1" data-name="api"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>api</b><span>Uvicorn · main · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop api">Stop</button></li>
+<li class="server flag-2" data-name="blog"><svg class="flag" aria-hidden="true"><use href="#g"/></svg><span class="who"><b>blog</b><span>Astro · redesign · up 38 min</span></span><button class="open" type="button" aria-label="Open localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop blog">Stop</button></li>
+<li class="server flag-3" data-name="docs"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>docs</b><span>Vite · main · up 5 min</span></span><button class="open" type="button" aria-label="Open localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop docs">Stop</button></li>
+<li class="server flag-4" data-name="database"><svg class="flag" aria-hidden="true"><use href="#e"/></svg><span class="who"><b>database</b><span>PostgreSQL · up 3 d 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Stop database">Stop</button></li>
+</ul>
+<div class="empty" hidden><b>No dev servers running</b><span>Start one and it will show up here.</span><button class="restart" type="button">Restart the demo</button></div>
+</div>
+</div>
+<p class="status" role="status">A demo: stop a server and its flag comes down.</p>
+</section>
+</main>
+</div>
+
+<div class="wrap verbs">
+<section class="verb"><h2>See</h2><div><p>Project, framework, Git branch, port and uptime. No more guessing what is holding port 3000.</p><p>The list keeps itself up to date, in a window or under the menu bar icon. Your other apps stay out of it.</p></div></section>
+<section class="verb"><h2>Open</h2><div><p>The right address opens in your browser, http or https depending on the server.</p><p>You can also copy the address, or open the project folder.</p></div></section>
+<section class="verb"><h2>Stop</h2><div><p>Vigie stops the server and whatever launched it, such as <code>npm run dev</code>, so it does not come straight back.</p><p>Your terminal and editor stay open. The server gets three seconds to shut down cleanly before it is forced.</p></div></section>
+</div>
+
+<section class="install" id="install">
+<div class="wrap">
+<h2>Install Vigie</h2>
+<p>Vigie is not signed with a paid Apple developer account. macOS therefore blocks it the first time you open a copy downloaded in a browser, and you need to allow it once.</p>
+<div class="ways">
+<div><h3>With the disk image</h3><ol><li>Open <code>Vigie.dmg</code> and drag Vigie to Applications.</li><li>Open Vigie. macOS shows a warning: dismiss it.</li><li>In System Settings, Privacy &amp; Security, click “Open Anyway”.</li></ol><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg"><svg aria-hidden="true"><use href="#down"/></svg>Download Vigie.dmg</a></div>
+<div><h3>With the Terminal</h3><p>One command, without the approval step:</p><div class="command"><pre id="command">curl -fsSL https://vigie.toevenstay.com/install.sh | sh</pre><button type="button" data-copy="Copied">Copy</button></div><p>It downloads the latest version from GitHub, verifies its checksum and copies it to Applications, with no admin password. <a href="/install.sh">Read the script</a></p></div>
+</div>
+</div>
+</section>
+
+<section class="wrap more">
+<h2>Good to know</h2>
+<dl class="facts">
+<div><dt>Light</dt><dd>Written in Rust, with no embedded browser. Under 1 MB to download, and about 0.1% CPU while the window is closed.</dd></div>
+<div><dt>Nothing leaves your Mac</dt><dd>No account, no analytics. Vigie only contacts your own servers, when you open or copy an address.</dd></div>
+<div><dt>What it does not show</dt><dd>Docker containers and servers started with <code>sudo</code> are not listed.</dd></div>
+<div><dt>What about Windows?</dt><dd>A Windows version is planned. It will be announced here and on GitHub.</dd></div>
+</dl>
+</section>
+
+<footer><div class="wrap"><span>MIT licensed</span><a href="https://github.com/ToEvenStay/vigie">GitHub</a><a href="https://toevenstay.com">By ToEvenStay</a></div></footer>
+<script src="/demo.js" type="module"></script>
+</body>
+</html>

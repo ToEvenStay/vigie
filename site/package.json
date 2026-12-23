@@ -1,0 +1,12 @@
+{
+	"name": "vigie-site",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "python3 -m http.server 4820 --directory public",
+		"deploy": "cf deploy ./public"
+	},
+	"devDependencies": {
+		"cf": "^1.2.0"
+	}
+}
