@@ -5,16 +5,25 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 if (-not $env:CI) { throw 'Cet essai installe et désinstalle Vigie : il est réservé aux machines de GitHub.' }
 
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-Add-Type -Namespace Win -Name Api -MemberDefinition @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Win -Name Api -ReferencedAssemblies Accessibility -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, int id, ref Guid iid, out Accessibility.IAccessible found);
 [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, int[] r);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);
 public class Button { public IntPtr Handle; public string Name; public int Top, Left; }
+// Rôle et nom annoncés par un lecteur d'écran ; 43 est le rôle « bouton ».
+public static string Spoken(IntPtr h) {
+    var iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+    Accessibility.IAccessible found;
+    if (AccessibleObjectFromWindow(h, -4, ref iid, out found) != 0) return "";
+    return found.get_accRole(0) + " " + found.get_accName(0);
+}
 public static System.Collections.Generic.List<Button> Buttons(IntPtr window) {
     var found = new System.Collections.Generic.List<Button>();
     for (var h = FindWindowExW(window, IntPtr.Zero, "Button", null); h != IntPtr.Zero; h = FindWindowExW(window, h, "Button", null)) {
@@ -54,12 +63,6 @@ function Buttons($name) {
     @([Win.Api]::Buttons((Window)) | Where-Object { $_.Name -eq $name } | Sort-Object Top)
 }
 function Click($button) { [void][Win.Api]::PostMessageW($button.Handle, 0xF5, 0, 0) }
-# Ce qu'un lecteur d'écran voit de la fenêtre.
-function Accessible {
-    $root = [Windows.Automation.AutomationElement]::FromHandle((Window))
-    $all = $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
-    foreach ($e in $all) { '{0} | {1} | {2}' -f $e.Current.ControlType.ProgrammaticName, $e.Current.ClassName, $e.Current.Name }
-}
 function List { (& $exe --list | Out-String).Trim() }
 function Open-Menu {
     $point = [IntPtr]((150 -shl 16) -bor 760)
@@ -80,7 +83,8 @@ Set-Content "$api\package.json" '{}'
 Set-Content "$api\keep.js" 'const {fork} = require("child_process"); const go = () => fork("./web.js").on("exit", go); go()'
 Set-Content "$api\web.js" 'require("http").createServer((q, r) => r.end("ok")).listen(3200, "127.0.0.1")'
 Start-Process cmd '/c npm run dev' -WorkingDirectory $shop -WindowStyle Hidden
-Start-Process python '-m http.server 8123' -WorkingDirectory $docs -WindowStyle Hidden
+# Dans une console visible, pour essayer « Afficher ».
+Start-Process conhost 'cmd /c python -m http.server 8123' -WorkingDirectory $docs
 Start-Process node 'keep.js' -WorkingDirectory $api -WindowStyle Hidden
 Check 'les serveurs d''essai démarrent' (Wait-For 60 { (Listening 3100) -and (Listening 3200) -and (Listening 8123) })
 
@@ -102,14 +106,14 @@ Write-Host "Un scan complet, démarrage compris : $([int]$time.TotalMilliseconds
 
 Start-Process $exe
 Check 'la fenêtre s''ouvre' (Wait-For 15 { (Window) -ne 0 -and [Win.Api]::IsWindowVisible((Window)) })
-[void][Win.Api]::SetWindowPos((Window), 0, 20, 20, 0, 0, 0x5)
+[void][Win.Api]::SetWindowPos((Window), [IntPtr]-1, 20, 20, 0, 0, 0x1)
 Start-Sleep 2
 Capture '1-fenetre'
 $process = Get-Process vigie
 Check 'neuf boutons' ([Win.Api]::Buttons((Window)).Count -eq 9)
-$seen = @(Accessible)
-$seen | ForEach-Object { Write-Host "vu     $_" }
-Check 'boutons nommés pour un lecteur d''écran' (@($seen -match '^ControlType\.Button \| Button \| (Copy|Stop|localhost:\d+)').Count -eq 9)
+$spoken = @([Win.Api]::Buttons((Window)) | ForEach-Object { [Win.Api]::Spoken($_.Handle) })
+Write-Host "Annoncés : $($spoken -join ', ')"
+Check 'boutons nommés pour un lecteur d''écran' (@($spoken -match '^43 (Copy|Stop|localhost:\d+)').Count -eq 9)
 
 Start-Process $exe
 Start-Sleep 1
@@ -120,13 +124,21 @@ Capture '2-menu'
 [Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep -Milliseconds 300
 
-# Clic droit sur la deuxième ligne.
-$point = [IntPtr]((150 -shl 16) -bor 200)
-[void][Win.Api]::PostMessageW((Window), 0x7B, (Window), $point)
-Start-Sleep -Milliseconds 900
+# Clic droit sur la ligne d'un serveur.
+function Open-RowMenu($label) {
+    $point = [IntPtr](((Buttons $label)[0].Top -shl 16) -bor 200)
+    [void][Win.Api]::PostMessageW((Window), 0x7B, (Window), $point)
+    Start-Sleep -Milliseconds 900
+}
+function Close-Menu {
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 300
+}
+Open-RowMenu 'localhost:8123'
 Capture '2b-menu-ligne'
-[Windows.Forms.SendKeys]::SendWait('{ESC}')
-Start-Sleep -Milliseconds 300
+[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}')
+$console = (Get-Process cmd, conhost -ErrorAction Ignore | Where-Object MainWindowHandle -ne 0).MainWindowHandle
+Check 'afficher la console du serveur' (Wait-For 5 { [Win.Api]::GetForegroundWindow() -in $console })
 
 # Les boutons suivent l'ordre de la liste.
 function Stop-Row($name) {
@@ -148,6 +160,9 @@ Capture '2c-menu-relancer'
 Check 'relancer npm run dev' (Wait-For 30 { Listening 3100 })
 Start-Sleep 4
 Capture '2d-relance'
+Open-RowMenu 'localhost:3100'
+Capture '2e-menu-relance'
+Close-Menu
 Check 'relancé avec la même commande' ([bool](Npm))
 Check 'de nouveau dans la liste' ((List) -match 'boutique\s+localhost:3100')
 

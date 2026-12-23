@@ -352,6 +352,10 @@ impl Owner {
                 return None;
             }
             current = parent;
+            // Relancé par Vigie : la console n'a alors pas d'autre parent.
+            if current.pid == own_pid() {
+                return None;
+            }
             let name = exe_path(current.pid)?.file_stem()?.to_string_lossy().into_owned();
             if name.eq_ignore_ascii_case("explorer") {
                 return None;
