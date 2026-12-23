@@ -136,7 +136,7 @@ function Close-Menu {
 }
 Open-RowMenu 'localhost:8123'
 Capture '2b-menu-ligne'
-[Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}')
+[Windows.Forms.SendKeys]::SendWait('s{ENTER}') # Show, puis Stop
 $console = (Get-Process cmd, conhost -ErrorAction Ignore | Where-Object MainWindowHandle -ne 0).MainWindowHandle
 Check 'afficher la console du serveur' (Wait-For 5 { [Win.Api]::GetForegroundWindow() -in $console })
 
