@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
       - name: Essai de l'installateur et de l'interface
         run: ./paquet/windows/essai.ps1
-        shell: pwsh
+        shell: powershell
       - uses: actions/upload-artifact@v7
         if: always()
         with:

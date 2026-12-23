@@ -1,6 +1,8 @@
 ﻿# Essai de bout en bout, pour une machine jetable : installe Vigie, lance de vrais
 # serveurs, les regarde, les arrête, puis désinstalle.
+# Windows PowerShell 5.1 : PowerShell 7 ne sait pas nommer les boutons classiques.
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Join-Path $PSScriptRoot '..\..')
 if (-not $env:CI) { throw 'Cet essai installe et désinstalle Vigie : il est réservé aux machines de GitHub.' }
 
@@ -15,7 +17,7 @@ $captures = New-Item -ItemType Directory -Force dist\captures
 $failures = 0
 
 function Check($name, $ok) {
-    Write-Host ($ok ? "ok      $name" : "ECHEC   $name")
+    Write-Host $(if ($ok) { "ok      $name" } else { "ECHEC   $name" })
     if (-not $ok) { $script:failures++ }
 }
 function Wait-For($seconds, $condition) {

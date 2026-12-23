@@ -2,6 +2,7 @@
 //! Aucun programme externe (`lsof`, `ps`) n'est lancé.
 
 use libc::{c_int, c_void, pid_t};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::NSLocale;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -229,6 +230,20 @@ pub fn memory(pid: Pid) -> u64 {
     }
 }
 
+/// Processus que macOS tient pour responsable de celui-ci. Cette fonction n'est
+/// pas documentée : si elle disparaît, seul « Afficher Terminal » disparaît.
+fn responsible(pid: Pid) -> Option<Pid> {
+    // SAFETY: la signature est celle de libsystem ; le pointeur est vérifié.
+    let found = unsafe {
+        let f = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if f.is_null() {
+            return None;
+        }
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn(pid_t) -> pid_t>(f)(pid)
+    };
+    (found > 0).then_some(found)
+}
+
 /// Application depuis laquelle un serveur a été lancé : Terminal, éditeur…
 pub struct Owner {
     pub name: String,
@@ -236,25 +251,30 @@ pub struct Owner {
 }
 
 impl Owner {
-    /// macOS sait quelle application répond d'un processus. Sa fonction n'est
-    /// pas documentée : si elle disparaît, l'élément de menu disparaît aussi.
+    /// Remonte les parents jusqu'à une application visible dans le Dock. Le
+    /// Terminal intercale un processus de root, illisible : on suit alors
+    /// l'application que macOS tient pour responsable.
     pub fn of(pid: Pid) -> Option<Owner> {
-        // SAFETY: la signature est celle de libsystem ; le pointeur est vérifié.
-        let responsible = unsafe {
-            let name = c"responsibility_get_pid_responsible_for_pid";
-            let f = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
-            if f.is_null() {
-                return None;
+        let mut current = pid;
+        for _ in 0..32 {
+            if let Some(owner) = Owner::app(current) {
+                return Some(owner);
             }
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(pid_t) -> pid_t>(f)(pid)
-        };
-        if responsible <= 0 || responsible == own_pid() {
+            current = match proc_info(current) {
+                Some(p) if proc_info(p.ppid).is_some() => p.ppid,
+                _ => responsible(current).filter(|&r| r != current)?,
+            };
+        }
+        None
+    }
+
+    fn app(pid: Pid) -> Option<Owner> {
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular || pid == own_pid() {
             return None;
         }
-        // L'application elle-même, pas un de ses programmes internes.
-        let exe = exe_path(responsible)?;
-        let app = exe.ancestors().filter(|p| p.extension().is_some_and(|e| e == "app")).last()?;
-        Some(Owner { name: app.file_stem()?.to_string_lossy().into_owned(), app: app.to_owned() })
+        let path = app.bundleURL()?.path()?.to_string();
+        Some(Owner { name: app.localizedName()?.to_string(), app: path.into() })
     }
 
     pub fn show(&self) -> bool {
