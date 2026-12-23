@@ -1,6 +1,5 @@
 ﻿# Essai de bout en bout, pour une machine jetable : installe Vigie, lance de vrais
 # serveurs, les regarde, les arrête, puis désinstalle.
-# Windows PowerShell 5.1 : PowerShell 7 ne sait pas nommer les boutons classiques.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -12,6 +11,21 @@ Add-Type -Namespace Win -Name Api -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, int[] r);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);
+public class Button { public IntPtr Handle; public string Name; public int Top, Left; }
+public static System.Collections.Generic.List<Button> Buttons(IntPtr window) {
+    var found = new System.Collections.Generic.List<Button>();
+    for (var h = FindWindowExW(window, IntPtr.Zero, "Button", null); h != IntPtr.Zero; h = FindWindowExW(window, h, "Button", null)) {
+        var text = new System.Text.StringBuilder(200);
+        SendMessageW(h, 0x0D, (IntPtr)200, text);
+        var r = new int[4];
+        GetWindowRect(h, r);
+        if (IsWindowVisible(h)) found.Add(new Button { Handle = h, Name = text.ToString(), Top = r[1], Left = r[0] });
+    }
+    return found;
+}
 '@
 $captures = New-Item -ItemType Directory -Force dist\captures
 $failures = 0
@@ -36,12 +50,15 @@ function Capture($name) {
 }
 function Listening($port) { [bool](Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Ignore) }
 function Window { [Win.Api]::FindWindowW('VigieWindow', [NullString]::Value) }
-function Buttons {
+function Buttons($name) {
+    @([Win.Api]::Buttons((Window)) | Where-Object { $_.Name -eq $name } | Sort-Object Top)
+}
+function Click($button) { [void][Win.Api]::PostMessageW($button.Handle, 0xF5, 0, 0) }
+# Ce qu'un lecteur d'écran voit de la fenêtre.
+function Accessible {
     $root = [Windows.Automation.AutomationElement]::FromHandle((Window))
-    $type = [Windows.Automation.AutomationElement]::ControlTypeProperty
-    $button = [Windows.Automation.ControlType]::Button
-    $all = $root.FindAll('Children', (New-Object Windows.Automation.PropertyCondition $type, $button))
-    @($all | ForEach-Object { $_ })
+    $all = $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+    foreach ($e in $all) { '{0} | {1} | {2}' -f $e.Current.ControlType.ProgrammaticName, $e.Current.ClassName, $e.Current.Name }
 }
 function List { (& $exe --list | Out-String).Trim() }
 function Open-Menu {
@@ -89,7 +106,10 @@ Check 'la fenêtre s''ouvre' (Wait-For 15 { (Window) -ne 0 -and [Win.Api]::IsWin
 Start-Sleep 2
 Capture '1-fenetre'
 $process = Get-Process vigie
-Check 'neuf boutons accessibles' ((Buttons).Count -eq 9)
+Check 'neuf boutons' ([Win.Api]::Buttons((Window)).Count -eq 9)
+$seen = @(Accessible)
+$seen | ForEach-Object { Write-Host "vu     $_" }
+Check 'boutons nommés pour un lecteur d''écran' (@($seen -match '^ControlType\.Button \| Button \| (Copy|Stop|localhost:\d+)').Count -eq 9)
 
 Start-Process $exe
 Start-Sleep 1
@@ -108,14 +128,15 @@ Capture '2b-menu-ligne'
 [Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep -Milliseconds 300
 
-# L'ordre est alphabétique : api, boutique, docs.
-function Stop-Row($index) {
-    $stops = @(Buttons | Where-Object { $_.Current.Name -eq 'Stop' })
-    $stops[$index].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+# Les boutons suivent l'ordre de la liste.
+function Stop-Row($name) {
+    $names = (List) -split '\r?\n' | ForEach-Object { ($_ -split '\s{2,}')[0] }
+    $index = [array]::IndexOf(@($names), $name)
+    Click (Buttons 'Stop')[$index]
 }
 function Npm { Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -match 'npm-cli' }
 
-Stop-Row 1
+Stop-Row 'boutique'
 Check 'arrêter npm run dev' (Wait-For 10 { -not (Listening 3100) })
 Check 'npm est arrêté aussi' (Wait-For 5 { -not (Npm) })
 Check 'les autres restent' ((Listening 3200) -and (Listening 8123))
@@ -130,17 +151,16 @@ Capture '2d-relance'
 Check 'relancé avec la même commande' ([bool](Npm))
 Check 'de nouveau dans la liste' ((List) -match 'boutique\s+localhost:3100')
 
-Stop-Row 0
+Stop-Row 'api'
 Check 'arrêter le serveur relancé par un script' (Wait-For 10 { -not (Listening 3200) })
 Start-Sleep 2
 Check 'il ne revient pas' (-not (Listening 3200))
-Stop-Row 0
+Stop-Row 'boutique'
 Check 'arrêter le serveur relancé par Vigie' (Wait-For 10 { -not (Listening 3100) })
 Check 'python reste' (Listening 8123)
 Start-Sleep 1
 
-$copy = Buttons | Where-Object { $_.Current.Name -eq 'Copy' }
-$copy.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+Click (Buttons 'Copy')[0]
 Check 'copier l''adresse' (Wait-For 5 { (Get-Clipboard) -eq 'http://localhost:8123' })
 
 Get-Process python | Stop-Process -Force

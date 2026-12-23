@@ -242,7 +242,8 @@ pub fn scan() -> Vec<Server> {
         .collect();
 
     disambiguate_hosts(&mut servers, &candidates, &groups);
-    servers.sort_by_cached_key(|s| (s.project.to_lowercase(), s.ports[0].number, s.main.pid));
+    // Les nouveaux arrivent en bas : aucun ne décale les autres au moment du clic.
+    servers.sort_by_key(|s| (s.main.started_us, s.main.pid));
     servers
 }
 

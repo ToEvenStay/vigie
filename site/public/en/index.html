@@ -49,11 +49,11 @@
 <div class="bar"><i></i><i></i><i></i><span>Vigie – <span data-count>5 servers running</span></span></div>
 <div class="body">
 <ul class="rows">
-<li class="server flag-0" data-name="shop"><svg class="flag" aria-hidden="true"><use href="#v"/></svg><span class="who"><b>shop</b><span>Next.js · main · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop shop">Stop</button></li>
-<li class="server flag-1" data-name="api"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>api</b><span>Uvicorn · main · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop api">Stop</button></li>
-<li class="server flag-2" data-name="blog"><svg class="flag" aria-hidden="true"><use href="#g"/></svg><span class="who"><b>blog</b><span>Astro · redesign · up 38 min</span></span><button class="open" type="button" aria-label="Open localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop blog">Stop</button></li>
-<li class="server flag-3" data-name="docs"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>docs</b><span>Vite · main · up 5 min</span></span><button class="open" type="button" aria-label="Open localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop docs">Stop</button></li>
-<li class="server flag-4" data-name="database"><svg class="flag" aria-hidden="true"><use href="#e"/></svg><span class="who"><b>database</b><span>PostgreSQL · up 3 d 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Stop database">Stop</button></li>
+<li class="server flag-0" data-name="shop"><svg class="flag" aria-hidden="true"><use href="#v"/></svg><span class="who"><b>shop</b><span>Next.js · main · 620 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop shop">Stop</button></li>
+<li class="server flag-1" data-name="api"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>api</b><span>Uvicorn · main · 90 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop api">Stop</button></li>
+<li class="server flag-2" data-name="blog"><svg class="flag" aria-hidden="true"><use href="#g"/></svg><span class="who"><b>blog</b><span>Astro · redesign · 180 MB · up 38 min</span></span><button class="open" type="button" aria-label="Open localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop blog">Stop</button></li>
+<li class="server flag-3" data-name="docs"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>docs</b><span>Vite · main · 140 MB · up 5 min</span></span><button class="open" type="button" aria-label="Open localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop docs">Stop</button></li>
+<li class="server flag-4" data-name="database"><svg class="flag" aria-hidden="true"><use href="#e"/></svg><span class="who"><b>database</b><span>PostgreSQL · 40 MB · up 3 d 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Stop database">Stop</button></li>
 </ul>
 <div class="empty" hidden><b>No dev servers running</b><span>Start one and it will show up here.</span><button class="restart" type="button">Restart the demo</button></div>
 </div>
@@ -64,9 +64,9 @@
 </div>
 
 <div class="wrap verbs">
-<section class="verb"><h2>See</h2><div><p>Project, framework, Git branch, port and uptime. No more guessing what is holding port 3000.</p><p>The list keeps itself up to date, in a window or under its icon near the clock. Your other apps stay out of it.</p></div></section>
-<section class="verb"><h2>Open</h2><div><p>The right address opens in your browser, http or https depending on the server.</p><p>You can also copy the address, or open the project folder.</p></div></section>
-<section class="verb"><h2>Stop</h2><div><p>Vigie stops the server and whatever launched it, such as <code>npm run dev</code>, so it does not come straight back.</p><p>Your terminal and editor stay open. On Mac, the server gets three seconds to shut down cleanly; on Windows, it is cut off right away.</p></div></section>
+<section class="verb"><h2>See</h2><div><p>Project, framework, Git branch, port, memory and uptime. No more guessing what is holding port 3000.</p><p>The list keeps itself up to date, in a window or under its icon near the clock. Your other apps stay out of it.</p></div></section>
+<section class="verb"><h2>Open</h2><div><p>The right address opens in your browser, http or https depending on the server.</p><p>Right-click to open the project folder, or to go back to the app it was started from, be it a terminal or an editor.</p></div></section>
+<section class="verb"><h2>Stop</h2><div><p>Vigie stops the server and whatever launched it, such as <code>npm run dev</code>, so it does not come straight back.</p><p>Stopped it too soon? The icon’s menu restarts it with the same command, in a terminal.</p><p>Your terminal and editor stay open. On Mac, the server gets three seconds to shut down cleanly; on Windows, it is cut off right away.</p></div></section>
 </div>
 
 <section class="install" id="install">
@@ -83,7 +83,7 @@
 <section class="wrap more">
 <h2>Good to know</h2>
 <dl class="facts">
-<div><dt>Light</dt><dd>Written in Rust, with no embedded browser. Under @TAILLE@ MB to download, and almost no CPU while the window is closed.</dd></div>
+<div><dt>Light</dt><dd>Written in Rust, with no embedded browser. Under 3 MB to download, and almost no CPU while the window is closed.</dd></div>
 <div><dt>Nothing leaves your computer</dt><dd>No account, no analytics. Vigie only contacts your own servers, when you open or copy an address.</dd></div>
 <div><dt>What it does not show</dt><dd>Docker containers, servers inside WSL, and servers started with <code>sudo</code> or as administrator are not listed.</dd></div>
 <div><dt>Updates</dt><dd>Vigie does not update itself. Its menu opens this page, which always has the latest version.</dd></div>

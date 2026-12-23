@@ -1,14 +1,14 @@
 # Vigie
 
-Petite app macOS native, écrite en Rust, qui montre les serveurs de développement
-lancés sur votre Mac, les ouvre et les arrête. Elle vit dans la barre de menus et
-dans une fenêtre.
+Petite app native pour macOS et Windows, écrite en Rust, qui montre les serveurs
+de développement lancés sur votre ordinateur, les ouvre et les arrête. Elle vit
+dans la barre de menus (ou la zone de notification) et dans une fenêtre.
 
 **[vigie.toevenstay.com](https://vigie.toevenstay.com)** · [English](README.md)
 
 ## Installer
 
-Il faut un Mac Apple Silicon avec macOS 14.4 ou plus récent.
+**macOS** 14.4 ou plus récent, Apple Silicon :
 
 ```sh
 curl -fsSL https://vigie.toevenstay.com/install.sh | sh
@@ -20,26 +20,44 @@ développeur Apple payant : macOS bloque la première ouverture d'une copie
 téléchargée par le navigateur. Autorisez-la dans Réglages Système, Confidentialité
 et sécurité, « Ouvrir quand même ».
 
+**Windows** 10 ou 11, 64 bits : lancez
+[Vigie-Setup.exe](https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe).
+L'installation se fait pour votre compte, sans droits administrateur. Il n'est pas
+signé non plus : si SmartScreen intervient, cliquez sur « Informations
+complémentaires », puis « Exécuter quand même ».
+
 ## Ce qu'elle fait
 
-- **Voir** : projet, framework, branche Git, port et durée de chaque serveur.
+- **Voir** : projet, framework, branche Git, port, mémoire et durée de chaque
+  serveur.
 - **Ouvrir** : la bonne adresse dans le navigateur, en http ou en https. On peut
-  aussi la copier, ou ouvrir le dossier du projet.
+  aussi la copier, ouvrir le dossier du projet, ou revenir au terminal ou à
+  l'éditeur d'où il a été lancé.
 - **Arrêter** : le serveur, ses enfants et ce qui l'a lancé (`npm run dev`,
   superviseur), pour qu'il ne redémarre pas. Jamais le terminal, l'éditeur ou un
   agent de code. Si un lanceur porte plusieurs serveurs (`turbo dev`), seul celui
-  qui est choisi s'arrête. Le serveur a 3 secondes pour se fermer proprement.
-- **Terminal** : `/Applications/Vigie.app/Contents/MacOS/vigie --list`
+  qui est choisi s'arrête. Sur macOS, le serveur a 3 secondes pour se fermer
+  proprement. Sous Windows il est coupé aussitôt : Ctrl+C toucherait aussi votre
+  terminal.
+- **Relancer** : un serveur arrêté depuis Vigie repart depuis le menu de l'icône,
+  avec la même commande, dans un nouveau terminal. Les variables définies à la main
+  ne sont pas reprises.
+- **Terminal** : `/Applications/Vigie.app/Contents/MacOS/vigie --list`, ou
+  `%LOCALAPPDATA%\Programs\Vigie\vigie.exe --list`
 
-Pas de compte, pas de statistiques. Les conteneurs Docker et les serveurs lancés
-avec `sudo` ne sont pas affichés.
+Pas de compte, pas de statistiques. Les conteneurs Docker, les serveurs dans WSL
+et ceux lancés avec `sudo` ou en administrateur ne sont pas affichés.
 
 ## Construire
 
-    ./paquet/creer-app.sh     # dist/Vigie.app et dist/Vigie.dmg
     cargo test
+    ./paquet/creer-app.sh                       # macOS : dist/Vigie.dmg
+    ./paquet/windows/creer-installateur.ps1     # Windows : dist/Vigie-Setup.exe
 
-Il faut [Rust](https://rustup.rs) et les outils en ligne de commande Xcode.
+Il faut [Rust](https://rustup.rs), avec les outils en ligne de commande Xcode sur
+macOS, ou le SDK Windows et [Inno Setup 6](https://jrsoftware.org/isinfo.php) sous
+Windows. À chaque envoi, GitHub installe et essaie la version Windows
+([`essai.ps1`](paquet/windows/essai.ps1)).
 
 La page web est dans `site/` : `pnpm dev` pour l'aperçu, `pnpm run deploy` pour la
 mise en ligne (c'est la prod).
