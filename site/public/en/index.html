@@ -23,14 +23,10 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <svg hidden>
-<symbol id="v" viewBox="0 0 40 30"><path fill="#fff" d="M0 0h40v30H0z"/><path stroke="#d6262f" stroke-width="6.5" d="m0 0 40 30M40 0 0 30"/></symbol>
-<symbol id="i" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><circle cx="20" cy="15" r="8" fill="#0d1a38"/></symbol>
-<symbol id="g" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><path fill="#2a62d4" d="M6.67 0h6.66v30H6.67zM20 0h6.67v30H20zM33.33 0H40v30h-6.67z"/></symbol>
-<symbol id="e" viewBox="0 0 40 30"><path fill="#2a62d4" d="M0 0h40v15H0z"/><path fill="#d6262f" d="M0 15h40v15H0z"/></symbol>
 <symbol id="arrow" viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 10 10 2M4 2h6v6"/></symbol>
 <symbol id="down" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10m-4.5-4L10 13.5 14.500 9M3.500 17h13"/></symbol>
 </svg>
-<div class="sea">
+<div class="sea first">
 <header class="wrap nav">
 <a class="brand" href="/en/"><img src="/icon.png" alt="" width="32" height="32">Vigie</a>
 <a class="wide" href="#install">Install</a>
@@ -44,21 +40,21 @@
 <p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Install Vigie</a><a href="https://github.com/ToEvenStay/vigie">View the code</a></p>
 <p class="note">Free and open source, for Mac and Windows.</p>
 </div>
-<section class="demo" aria-label="Vigie demo" data-many="% servers running" data-one="1 server running" data-none="No servers running" data-stopping="Stopping…" data-stopped="“%” has stopped and its flag is down." data-opened="In the app, % would open in your browser." data-hint="A demo: stop a server and its flag comes down.">
+<section class="demo" aria-label="Vigie demo" data-many="% servers running" data-one="1 server running" data-none="No servers running" data-stopping="Stopping…" data-stopped="“%” has stopped." data-opened="In the app, % would open in your browser." data-hint="A demo: try stopping a server.">
 <div class="window">
 <div class="bar"><i></i><i></i><i></i><span>Vigie – <span data-count>5 servers running</span></span></div>
 <div class="body">
 <ul class="rows">
-<li class="server flag-0" data-name="shop"><svg class="flag" aria-hidden="true"><use href="#v"/></svg><span class="who"><b>shop</b><span>Next.js · main · 620 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop shop">Stop</button></li>
-<li class="server flag-1" data-name="api"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>api</b><span>Uvicorn · main · 90 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop api">Stop</button></li>
-<li class="server flag-2" data-name="blog"><svg class="flag" aria-hidden="true"><use href="#g"/></svg><span class="who"><b>blog</b><span>Astro · redesign · 180 MB · up 38 min</span></span><button class="open" type="button" aria-label="Open localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop blog">Stop</button></li>
-<li class="server flag-3" data-name="docs"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>docs</b><span>Vite · main · 140 MB · up 5 min</span></span><button class="open" type="button" aria-label="Open localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop docs">Stop</button></li>
-<li class="server flag-4" data-name="database"><svg class="flag" aria-hidden="true"><use href="#e"/></svg><span class="who"><b>database</b><span>PostgreSQL · 40 MB · up 3 d 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Stop database">Stop</button></li>
+<li class="server" data-name="shop"><span class="who"><b>shop</b><span>Next.js · main · 620 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop shop">Stop</button></li>
+<li class="server" data-name="api"><span class="who"><b>api</b><span>Uvicorn · main · 90 MB · up 2 h 14</span></span><button class="open" type="button" aria-label="Open localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop api">Stop</button></li>
+<li class="server" data-name="blog"><span class="who"><b>blog</b><span>Astro · redesign · 180 MB · up 38 min</span></span><button class="open" type="button" aria-label="Open localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop blog">Stop</button></li>
+<li class="server" data-name="docs"><span class="who"><b>docs</b><span>Vite · main · 140 MB · up 5 min</span></span><button class="open" type="button" aria-label="Open localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Stop docs">Stop</button></li>
+<li class="server" data-name="database"><span class="who"><b>database</b><span>PostgreSQL · 40 MB · up 3 d 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Stop database">Stop</button></li>
 </ul>
 <div class="empty" hidden><b>No dev servers running</b><span>Start one and it will show up here.</span><button class="restart" type="button">Restart the demo</button></div>
 </div>
 </div>
-<p class="status" role="status">A demo: stop a server and its flag comes down.</p>
+<p class="status" role="status">A demo: try stopping a server.</p>
 </section>
 </main>
 </div>

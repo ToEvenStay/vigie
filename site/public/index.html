@@ -23,14 +23,10 @@
 <body>
 <a class="skip" href="#main">Aller au contenu</a>
 <svg hidden>
-<symbol id="v" viewBox="0 0 40 30"><path fill="#fff" d="M0 0h40v30H0z"/><path stroke="#d6262f" stroke-width="6.5" d="m0 0 40 30M40 0 0 30"/></symbol>
-<symbol id="i" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><circle cx="20" cy="15" r="8" fill="#0d1a38"/></symbol>
-<symbol id="g" viewBox="0 0 40 30"><path fill="#ffcb1f" d="M0 0h40v30H0z"/><path fill="#2a62d4" d="M6.67 0h6.66v30H6.67zM20 0h6.67v30H20zM33.33 0H40v30h-6.67z"/></symbol>
-<symbol id="e" viewBox="0 0 40 30"><path fill="#2a62d4" d="M0 0h40v15H0z"/><path fill="#d6262f" d="M0 15h40v15H0z"/></symbol>
 <symbol id="arrow" viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 10 10 2M4 2h6v6"/></symbol>
 <symbol id="down" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10m-4.5-4L10 13.5 14.500 9M3.500 17h13"/></symbol>
 </svg>
-<div class="sea">
+<div class="sea first">
 <header class="wrap nav">
 <a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">Vigie</a>
 <a class="wide" href="#install">Installer</a>
@@ -44,21 +40,21 @@
 <p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Installer Vigie</a><a href="https://github.com/ToEvenStay/vigie">Voir le code</a></p>
 <p class="note">Gratuit et open source, pour Mac et Windows.</p>
 </div>
-<section class="demo" aria-label="Démo de Vigie" data-many="% serveurs en cours" data-one="1 serveur en cours" data-none="Aucun serveur en cours" data-stopping="Arrêt en cours…" data-stopped="« % » est arrêté, son pavillon est descendu." data-opened="Dans l’app, % s’ouvrirait dans votre navigateur." data-hint="Une démo : arrêtez un serveur, son pavillon descend.">
+<section class="demo" aria-label="Démo de Vigie" data-many="% serveurs en cours" data-one="1 serveur en cours" data-none="Aucun serveur en cours" data-stopping="Arrêt en cours…" data-stopped="« % » est arrêté." data-opened="Dans l’app, % s’ouvrirait dans votre navigateur." data-hint="Une démo : essayez d’arrêter un serveur.">
 <div class="window">
 <div class="bar"><i></i><i></i><i></i><span>Vigie – <span data-count>5 serveurs en cours</span></span></div>
 <div class="body">
 <ul class="rows">
-<li class="server flag-0" data-name="boutique"><svg class="flag" aria-hidden="true"><use href="#v"/></svg><span class="who"><b>boutique</b><span>Next.js · main · 620 Mo · depuis 2 h 14</span></span><button class="open" type="button" aria-label="Ouvrir localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter boutique">Arrêter</button></li>
-<li class="server flag-1" data-name="api"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>api</b><span>Uvicorn · main · 90 Mo · depuis 2 h 14</span></span><button class="open" type="button" aria-label="Ouvrir localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter api">Arrêter</button></li>
-<li class="server flag-2" data-name="blog"><svg class="flag" aria-hidden="true"><use href="#g"/></svg><span class="who"><b>blog</b><span>Astro · refonte · 180 Mo · depuis 38 min</span></span><button class="open" type="button" aria-label="Ouvrir localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter blog">Arrêter</button></li>
-<li class="server flag-3" data-name="docs"><svg class="flag" aria-hidden="true"><use href="#i"/></svg><span class="who"><b>docs</b><span>Vite · main · 140 Mo · depuis 5 min</span></span><button class="open" type="button" aria-label="Ouvrir localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter docs">Arrêter</button></li>
-<li class="server flag-4" data-name="base"><svg class="flag" aria-hidden="true"><use href="#e"/></svg><span class="who"><b>base</b><span>PostgreSQL · 40 Mo · depuis 3 j 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Arrêter base">Arrêter</button></li>
+<li class="server" data-name="boutique"><span class="who"><b>boutique</b><span>Next.js · main · 620 Mo · depuis 2 h 14</span></span><button class="open" type="button" aria-label="Ouvrir localhost:3000">localhost:3000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter boutique">Arrêter</button></li>
+<li class="server" data-name="api"><span class="who"><b>api</b><span>Uvicorn · main · 90 Mo · depuis 2 h 14</span></span><button class="open" type="button" aria-label="Ouvrir localhost:8000">localhost:8000<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter api">Arrêter</button></li>
+<li class="server" data-name="blog"><span class="who"><b>blog</b><span>Astro · refonte · 180 Mo · depuis 38 min</span></span><button class="open" type="button" aria-label="Ouvrir localhost:4321">localhost:4321<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter blog">Arrêter</button></li>
+<li class="server" data-name="docs"><span class="who"><b>docs</b><span>Vite · main · 140 Mo · depuis 5 min</span></span><button class="open" type="button" aria-label="Ouvrir localhost:5173">localhost:5173<svg aria-hidden="true"><use href="#arrow"/></svg></button><button class="stop" type="button" aria-label="Arrêter docs">Arrêter</button></li>
+<li class="server" data-name="base"><span class="who"><b>base</b><span>PostgreSQL · 40 Mo · depuis 3 j 4 h</span></span><span class="address">localhost:5432</span><button class="stop" type="button" aria-label="Arrêter base">Arrêter</button></li>
 </ul>
 <div class="empty" hidden><b>Aucun serveur de développement</b><span>Lancez-en un : il apparaîtra ici tout seul.</span><button class="restart" type="button">Relancer la démo</button></div>
 </div>
 </div>
-<p class="status" role="status">Une démo : arrêtez un serveur, son pavillon descend.</p>
+<p class="status" role="status">Une démo : essayez d’arrêter un serveur.</p>
 </section>
 </main>
 </div>

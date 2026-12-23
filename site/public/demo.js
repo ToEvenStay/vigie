@@ -1,4 +1,4 @@
-// Démo de la page : arrêter un serveur descend son pavillon. Tout reste dans la page.
+// Démo de la page : arrêter un serveur le retire de la liste. Tout reste dans la page.
 const demo = document.querySelector(".demo");
 const list = demo.querySelector(".rows");
 const text = demo.dataset;
