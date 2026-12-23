@@ -10,6 +10,9 @@ mod actions;
 #[cfg_attr(target_os = "macos", path = "mac/app.rs")]
 #[cfg_attr(windows, path = "windows/app.rs")]
 mod app;
+#[cfg(target_os = "macos")]
+#[path = "mac/dock.rs"]
+mod dock;
 mod lang;
 #[cfg_attr(target_os = "macos", path = "mac/login.rs")]
 #[cfg_attr(windows, path = "windows/login.rs")]

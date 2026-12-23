@@ -1,69 +1,41 @@
-//! Menu de l'icône de barre de menus, et menu principal de l'application.
+//! Menus : options, actions d'un serveur, et menu principal de l'application.
 
-use crate::actions::Stopped;
 use crate::app::{Delegate, tag};
-use crate::lang::{self, t};
-use crate::login;
+use crate::lang::t;
 use crate::scan::Server;
 use crate::sys::Owner;
+use crate::{dock, login};
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
 use objc2_foundation::NSString;
-use std::collections::HashSet;
 
-pub fn fill(
-    menu: &NSMenu,
-    target: &Delegate,
-    servers: &[Server],
-    stopping: &HashSet<i32>,
-    stopped: &[Stopped],
-) {
+/// Réglages et actions générales : bouton engrenage, et clic droit sur l'icône.
+pub fn options(target: &Delegate, any_server: bool, window_open: bool) -> Retained<NSMenu> {
     let mtm = target.mtm();
-    menu.removeAllItems();
-    let header = NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(&lang::count(servers.len())), mtm);
-    menu.addItem(&header);
-
-    for server in servers {
-        let stopping = stopping.contains(&server.main.pid);
-        let ports: Vec<String> = server.ports.iter().map(|p| format!(":{}", p.number)).collect();
-        let entry = item(&format!("{}  {}", server.project, ports.join(" ")), None, "", mtm);
-        let subtitle =
-            if stopping { t("Arrêt en cours…", "Stopping…").into() } else { server.summary() };
-        entry.setSubtitle(Some(&NSString::from_str(&subtitle)));
-        entry.setEnabled(!stopping);
-        entry.setSubmenu(Some(&server_menu(target, server)));
-        menu.addItem(&entry);
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    let add = |title: &str, selector: Sel| {
+        let item = action(target, title, selector, "");
+        menu.addItem(&item);
+        item
+    };
+    if !window_open {
+        add(t("Afficher la fenêtre", "Show window"), sel!(showWindow:));
     }
-
-    if !stopped.is_empty() {
-        let title = NSString::from_str(t("Arrêtés récemment", "Recently stopped"));
-        menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&title, mtm));
-        for (i, server) in stopped.iter().enumerate() {
-            let title = format!("{} {}", t("Relancer", "Restart"), server.name);
-            let item = action(target, &title, sel!(restart:), "");
-            item.setTag(i as isize);
-            menu.addItem(&item);
-        }
-    }
-
+    add(t("Tout arrêter…", "Stop all…"), sel!(stopAll:)).setEnabled(any_server);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&action(target, t("Afficher la fenêtre", "Show window"), sel!(showWindow:), ""));
-    let stop_all = action(target, t("Tout arrêter…", "Stop all…"), sel!(stopAll:), "");
-    stop_all.setEnabled(!servers.is_empty());
-    menu.addItem(&stop_all);
+    check(&add(t("Afficher dans le Dock", "Show in Dock"), sel!(toggleDock:)), dock::enabled());
+    check(&add(t("Ouvrir au démarrage du Mac", "Open at login"), sel!(toggleLogin:)), login::enabled());
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&login_item(target));
     menu.addItem(&website_item(target));
     menu.addItem(&item(t("Quitter Vigie", "Quit Vigie"), Some(sel!(terminate:)), "q", mtm));
+    menu
 }
 
-fn login_item(target: &Delegate) -> Retained<NSMenuItem> {
-    let title = t("Ouvrir au démarrage du Mac", "Open at login");
-    let item = action(target, title, sel!(toggleLogin:), "");
-    item.setState(if login::enabled() { NSControlStateValueOn } else { NSControlStateValueOff });
-    item
+fn check(item: &NSMenuItem, on: bool) {
+    item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
 }
 
 fn website_item(target: &Delegate) -> Retained<NSMenuItem> {

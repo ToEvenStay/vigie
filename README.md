@@ -2,7 +2,7 @@
 
 A small native app for macOS and Windows, written in Rust, that shows the dev
 servers running on your computer, opens them and stops them. It lives in the menu
-bar (or the notification area) and in a window.
+bar (or the notification area), out of the Dock, and in a window if you prefer.
 
 **[vigie.toevenstay.com](https://vigie.toevenstay.com/en/)** · [Français](README.fr.md)
 
@@ -34,8 +34,10 @@ if SmartScreen steps in, click "More info", then "Run anyway".
   If one launcher runs several servers (`turbo dev`), only the one you picked stops.
   On macOS, servers get 3 seconds to shut down cleanly before being forced. On
   Windows they are terminated at once: Ctrl+C would also reach your terminal.
-- **Restart**: a server stopped from Vigie can be restarted from the icon's menu,
-  with the same command, in a new terminal. Variables set by hand are not kept.
+- **Restart**: a server stopped from Vigie can be restarted with the same
+  command, in a new terminal. Variables set by hand are not kept.
+- **Out of the way**: on macOS, click the icon for the full list, right-click it for the
+  options. Vigie only shows in the Dock if you turn that on.
 - **Terminal**: `/Applications/Vigie.app/Contents/MacOS/vigie --list`, or
   `%LOCALAPPDATA%\Programs\Vigie\vigie.exe --list`
 

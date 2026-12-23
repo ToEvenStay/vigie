@@ -2,7 +2,8 @@
 
 Petite app native pour macOS et Windows, écrite en Rust, qui montre les serveurs
 de développement lancés sur votre ordinateur, les ouvre et les arrête. Elle vit
-dans la barre de menus (ou la zone de notification) et dans une fenêtre.
+dans la barre de menus (ou la zone de notification), hors du Dock, et dans une fenêtre
+si vous préférez.
 
 **[vigie.toevenstay.com](https://vigie.toevenstay.com)** · [English](README.md)
 
@@ -39,9 +40,11 @@ complémentaires », puis « Exécuter quand même ».
   qui est choisi s'arrête. Sur macOS, le serveur a 3 secondes pour se fermer
   proprement. Sous Windows il est coupé aussitôt : Ctrl+C toucherait aussi votre
   terminal.
-- **Relancer** : un serveur arrêté depuis Vigie repart depuis le menu de l'icône,
-  avec la même commande, dans un nouveau terminal. Les variables définies à la main
+- **Relancer** : un serveur arrêté depuis Vigie peut repartir avec la même
+  commande, dans un nouveau terminal. Les variables définies à la main
   ne sont pas reprises.
+- **Discrète** : sur macOS, un clic sur l'icône ouvre la liste complète, un clic droit les
+  options. Vigie n'apparaît dans le Dock que si vous l'activez.
 - **Terminal** : `/Applications/Vigie.app/Contents/MacOS/vigie --list`, ou
   `%LOCALAPPDATA%\Programs\Vigie\vigie.exe --list`
 

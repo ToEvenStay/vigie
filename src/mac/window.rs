@@ -1,5 +1,6 @@
-//! Fenêtre : un serveur par ligne, avec ses adresses et un bouton d'arrêt.
+//! La liste, un serveur par ligne, dans la fenêtre et dans le panneau de l'icône.
 
+use crate::actions::Stopped;
 use crate::app::{Delegate, tag};
 use crate::lang::{self, t};
 use crate::menu;
@@ -8,26 +9,27 @@ use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBackingStoreType, NSButton, NSCellImagePosition, NSColor, NSFont,
-    NSFontWeightSemibold, NSImage, NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode,
-    NSScrollView, NSStackView, NSStackViewGravity, NSTableColumn, NSTableView,
-    NSTableViewColumnAutoresizingStyle, NSTableViewStyle, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSAccessibility, NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition,
+    NSColor, NSFont, NSFontWeightSemibold, NSImage, NSLayoutAttribute, NSLayoutConstraint,
+    NSLayoutConstraintOrientation, NSLineBreakMode, NSPopover, NSPopoverBehavior, NSScrollView, NSStackView,
+    NSStackViewGravity, NSTableColumn, NSTableView, NSTableViewColumnAutoresizingStyle, NSTableViewStyle,
+    NSTextField, NSTitlebarAccessoryViewController, NSUserInterfaceLayoutOrientation, NSView,
+    NSViewController, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 const ROW_HEIGHT: f64 = 56.0;
 
-pub struct Window {
-    pub window: Retained<NSWindow>,
+struct List {
+    view: Retained<NSScrollView>,
     table: Retained<NSTableView>,
     empty: Retained<NSStackView>,
 }
 
-impl Window {
-    pub fn new(delegate: &Delegate) -> Window {
+impl List {
+    fn new(delegate: &Delegate, size: NSSize) -> List {
         let mtm = delegate.mtm();
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(700.0, 460.0));
+        let frame = NSRect::new(NSPoint::ZERO, size);
 
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), frame);
         let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("serveur"));
@@ -50,6 +52,41 @@ impl Window {
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&table));
 
+        let empty = empty_state(mtm);
+        scroll.addSubview(&empty);
+        empty.centerXAnchor().constraintEqualToAnchor(&scroll.centerXAnchor()).setActive(true);
+        empty.centerYAnchor().constraintEqualToAnchor(&scroll.centerYAnchor()).setActive(true);
+        List { view: scroll, table, empty }
+    }
+
+    fn reload(&self, rows: usize) {
+        self.empty.setHidden(rows > 0);
+        self.table.sizeLastColumnToFit();
+        self.table.reloadData();
+    }
+
+    /// Hauteur qui montre toutes les lignes, marges comprises.
+    fn height(&self, rows: usize) -> f64 {
+        let Some(last) = rows.checked_sub(1) else {
+            return 2.5 * ROW_HEIGHT;
+        };
+        let (first, last) = (self.table.rectOfRow(0), self.table.rectOfRow(last as isize));
+        last.origin.y + last.size.height + first.origin.y
+    }
+}
+
+pub struct Window {
+    pub window: Retained<NSWindow>,
+    list: List,
+}
+
+impl Window {
+    pub fn new(delegate: &Delegate) -> Window {
+        let mtm = delegate.mtm();
+        let size = NSSize::new(700.0, 460.0);
+        let frame = NSRect::new(NSPoint::ZERO, size);
+        let list = List::new(delegate, size);
+
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
@@ -68,25 +105,130 @@ impl Window {
         };
         window.setTitle(ns_string!("Vigie"));
         window.setContentMinSize(NSSize::new(480.0, 200.0));
-        window.setContentView(Some(&scroll));
+        window.setContentView(Some(&list.view));
         window.setDelegate(Some(ProtocolObject::from_ref(delegate)));
         window.center();
         window.setFrameAutosaveName(ns_string!("Vigie"));
 
-        let empty = empty_state(mtm);
-        scroll.addSubview(&empty);
-        empty.centerXAnchor().constraintEqualToAnchor(&scroll.centerXAnchor()).setActive(true);
-        empty.centerYAnchor().constraintEqualToAnchor(&scroll.centerYAnchor()).setActive(true);
+        // Sans icône dans le Dock, macOS masque le menu du haut : les options restent ici.
+        let options = options_button(delegate);
+        let bar = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(BUTTON + 8.0, BUTTON)),
+        );
+        options.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(BUTTON, BUTTON)));
+        bar.addSubview(&options);
+        let accessory = NSTitlebarAccessoryViewController::new(mtm);
+        accessory.setView(&bar);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Trailing);
+        window.addTitlebarAccessoryViewController(&accessory);
 
-        Window { window, table, empty }
+        Window { window, list }
     }
 
-    pub fn reload(&self, count: usize) {
-        self.window.setSubtitle(&NSString::from_str(&lang::count(count)));
-        self.empty.setHidden(count > 0);
-        self.table.sizeLastColumnToFit();
-        self.table.reloadData();
+    pub fn reload(&self, servers: usize, rows: usize) {
+        self.window.setSubtitle(&NSString::from_str(&lang::count(servers)));
+        self.list.reload(rows);
     }
+}
+
+/// Côté des boutons à icône seule.
+const BUTTON: f64 = 28.0;
+const HEADER: f64 = 44.0;
+
+/// Panneau sous l'icône de la barre de menus : la même liste que la fenêtre.
+pub struct Panel {
+    pub popover: Retained<NSPopover>,
+    title: Retained<NSTextField>,
+    list: List,
+    /// Le panneau prend la taille de son contenu.
+    height: Retained<NSLayoutConstraint>,
+}
+
+impl Panel {
+    const WIDTH: f64 = 600.0;
+    /// Au-delà, la liste défile.
+    const MAX_LIST: f64 = 9.0 * ROW_HEIGHT;
+
+    pub fn new(delegate: &Delegate) -> Panel {
+        let mtm = delegate.mtm();
+        let list = List::new(delegate, NSSize::new(Self::WIDTH, Self::MAX_LIST));
+        list.view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        list.view.setDrawsBackground(false);
+
+        let title = label("", 13.0, true, mtm);
+        let open =
+            icon_button(delegate, "macwindow", t("Afficher la fenêtre", "Show window"), sel!(showWindow:));
+        let header = NSStackView::new(mtm);
+        header.setTranslatesAutoresizingMaskIntoConstraints(false);
+        header.setSpacing(4.0);
+        header.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 20.0, bottom: 0.0, right: 12.0 });
+        header.addView_inGravity(&title, NSStackViewGravity::Leading);
+        header.addView_inGravity(&open, NSStackViewGravity::Trailing);
+        header.addView_inGravity(&options_button(delegate), NSStackViewGravity::Trailing);
+
+        // Fond opaque, flèche comprise : le texte reste lisible sur tout fond d'écran.
+        let fill = NSBox::new(mtm);
+        fill.setTranslatesAutoresizingMaskIntoConstraints(false);
+        fill.setBoxType(NSBoxType::Custom);
+        fill.setBorderWidth(0.0);
+        fill.setFillColor(&NSColor::controlBackgroundColor());
+
+        let height = list.view.heightAnchor().constraintEqualToConstant(Self::MAX_LIST);
+        height.setActive(true);
+        list.view.widthAnchor().constraintEqualToConstant(Self::WIDTH).setActive(true);
+
+        let root = NSView::new(mtm);
+        let safe = root.safeAreaLayoutGuide();
+        root.addSubview(&fill);
+        root.addSubview(&header);
+        root.addSubview(&list.view);
+        let constraints = [
+            fill.topAnchor().constraintEqualToAnchor(&root.topAnchor()),
+            fill.bottomAnchor().constraintEqualToAnchor(&root.bottomAnchor()),
+            fill.leadingAnchor().constraintEqualToAnchor(&root.leadingAnchor()),
+            fill.trailingAnchor().constraintEqualToAnchor(&root.trailingAnchor()),
+            header.topAnchor().constraintEqualToAnchor(&safe.topAnchor()),
+            header.leadingAnchor().constraintEqualToAnchor(&safe.leadingAnchor()),
+            header.trailingAnchor().constraintEqualToAnchor(&safe.trailingAnchor()),
+            header.heightAnchor().constraintEqualToConstant(HEADER),
+            list.view.topAnchor().constraintEqualToAnchor(&header.bottomAnchor()),
+            list.view.leadingAnchor().constraintEqualToAnchor(&safe.leadingAnchor()),
+            list.view.trailingAnchor().constraintEqualToAnchor(&safe.trailingAnchor()),
+            list.view.bottomAnchor().constraintEqualToAnchor(&safe.bottomAnchor()),
+        ];
+        constraints.iter().for_each(|c| c.setActive(true));
+
+        let controller = NSViewController::new(mtm);
+        controller.setView(&root);
+        let popover = NSPopover::new(mtm);
+        popover.setContentViewController(Some(&controller));
+        popover.setHasFullSizeContent(true);
+        // Un clic ailleurs le ferme, comme un menu.
+        popover.setBehavior(NSPopoverBehavior::Transient);
+        popover.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+        Panel { popover, title, list, height }
+    }
+
+    pub fn reload(&self, servers: usize, rows: usize) {
+        self.title.setStringValue(&NSString::from_str(&lang::count(servers)));
+        self.list.reload(rows);
+        self.height.setConstant(self.list.height(rows).min(Self::MAX_LIST));
+    }
+}
+
+fn options_button(delegate: &Delegate) -> Retained<NSButton> {
+    icon_button(delegate, "gearshape", t("Options", "Options"), sel!(showOptions:))
+}
+
+fn icon_button(delegate: &Delegate, icon: &str, hint: &str, action: Sel) -> Retained<NSButton> {
+    let button = button(delegate, "", action, 0);
+    button.setImage(symbol(icon, hint).as_deref());
+    button.setImagePosition(NSCellImagePosition::ImageOnly);
+    button.setToolTip(Some(&NSString::from_str(hint)));
+    button.setBezelStyle(NSBezelStyle::AccessoryBarAction);
+    button.setShowsBorderOnlyWhileMouseInside(true);
+    button
 }
 
 fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
@@ -161,6 +303,28 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
         server.project
     ))));
     add(&stop);
+    Retained::into_super(row)
+}
+
+/// Un serveur arrêté depuis Vigie, à relancer ou à retirer de la liste.
+pub fn stopped_row(delegate: &Delegate, server: &Stopped, index: usize) -> Retained<NSView> {
+    let mtm = delegate.mtm();
+    let name = label(&server.name, 13.0, false, mtm);
+    let info = label(t("Arrêté", "Stopped"), 11.0, false, mtm);
+    let text = stack(&[&name, &info], NSUserInterfaceLayoutOrientation::Vertical, 2.0, mtm);
+    text.setAlignment(NSLayoutAttribute::Leading);
+
+    let row = NSStackView::new(mtm);
+    row.setSpacing(8.0);
+    row.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 4.0 });
+    row.addView_inGravity(&text, NSStackViewGravity::Leading);
+    for (title, action) in
+        [(t("Retirer", "Remove"), sel!(forget:)), (t("Relancer", "Restart"), sel!(restart:))]
+    {
+        let button = button(delegate, title, action, index as isize);
+        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} {}", server.name))));
+        row.addView_inGravity(&button, NSStackViewGravity::Trailing);
+    }
     Retained::into_super(row)
 }
 

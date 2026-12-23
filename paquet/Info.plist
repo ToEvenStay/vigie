@@ -7,14 +7,14 @@
     <key>CFBundleExecutable</key><string>vigie</string>
     <key>CFBundleIconFile</key><string>Vigie</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
     <key>NSHumanReadableCopyright</key><string>© 2026 ToEvenStay · MIT</string>
     <key>LSMinimumSystemVersion</key><string>14.4</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-    <!-- Pas d'icône dans le Dock tant que la fenêtre n'est pas ouverte. -->
+    <!-- Pas d'icône dans le Dock, sauf si le réglage « Afficher dans le Dock » est actif. -->
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
