@@ -1,13 +1,11 @@
-//! Textes en français ou en anglais, selon la langue de macOS.
+//! Textes en français ou en anglais, selon la langue du système.
 
-use objc2_foundation::NSLocale;
+use crate::sys;
 use std::sync::OnceLock;
 
 pub fn french() -> bool {
     static FRENCH: OnceLock<bool> = OnceLock::new();
-    *FRENCH.get_or_init(|| {
-        NSLocale::preferredLanguages().firstObject().is_some_and(|l| l.to_string().starts_with("fr"))
-    })
+    *FRENCH.get_or_init(|| sys::language().starts_with("fr"))
 }
 
 pub fn t<'a>(fr: &'a str, en: &'a str) -> &'a str {

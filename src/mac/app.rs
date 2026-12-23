@@ -2,7 +2,7 @@
 
 use crate::actions;
 use crate::lang::{self, t};
-use crate::scan::{self, Port, Server};
+use crate::scan::{self, Port, Server, now_secs};
 use crate::{login, menu, window};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -18,7 +18,6 @@ use objc2_app_kit::{
 use objc2_foundation::{NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, ns_string};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Page de Vigie, où trouver la dernière version.
 const WEBSITE: &str = "https://vigie.toevenstay.com";
@@ -362,20 +361,6 @@ pub fn run() {
 /// Un pid reste juste même si la liste a bougé entre l'affichage et le clic.
 pub fn tag(server: &Server, port: u16) -> NSInteger {
     ((server.main.pid as NSInteger) << 16) | port as NSInteger
-}
-
-/// `Vite · main · apps/web`
-pub fn details(server: &Server) -> String {
-    let parts = [Some(&server.kind), server.branch.as_ref(), server.subdir.as_ref()];
-    parts.into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ")
-}
-
-pub fn uptime(server: &Server) -> String {
-    lang::uptime(now_secs().saturating_sub(server.main.started_us / 1_000_000))
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn copy(text: &str) {

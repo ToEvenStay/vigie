@@ -2,11 +2,15 @@
 //! Aucun programme externe (`lsof`, `ps`) n'est lancé.
 
 use libc::{c_int, c_void, pid_t};
+use objc2_foundation::NSLocale;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub type Pid = pid_t;
 
 const PROC_PIDFDSOCKETINFO: c_int = 3;
 const PROX_FDTYPE_SOCKET: u32 = 2;
@@ -32,7 +36,6 @@ mod socket_fdinfo {
 pub struct Proc {
     pub pid: pid_t,
     pub ppid: pid_t,
-    pub uid: u32,
     /// Heure de démarrage en microsecondes depuis l'époque Unix.
     pub started_us: u64,
 }
@@ -44,6 +47,10 @@ pub struct Listener {
 }
 
 pub fn proc_info(pid: pid_t) -> Option<Proc> {
+    Some(proc_and_owner(pid)?.0)
+}
+
+fn proc_and_owner(pid: pid_t) -> Option<(Proc, u32)> {
     const SIZE: c_int = size_of::<libc::proc_bsdinfo>() as c_int;
     // SAFETY: `proc_bsdinfo` est une structure C sans invariant, et la taille
     // passée est celle du tampon.
@@ -54,12 +61,13 @@ pub fn proc_info(pid: pid_t) -> Option<Proc> {
         (n, info)
     };
     // Un zombie n'attend plus que d'être ramassé par son parent : il est mort.
-    (n == SIZE && info.pbi_status != libc::SZOMB).then_some(Proc {
-        pid,
-        ppid: info.pbi_ppid as pid_t,
-        uid: info.pbi_uid,
-        started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
-    })
+    let started_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+    let proc = Proc { pid, ppid: info.pbi_ppid as pid_t, started_us };
+    (n == SIZE && info.pbi_status != libc::SZOMB).then_some((proc, info.pbi_uid))
+}
+
+pub fn own_pid() -> Pid {
+    std::process::id() as Pid
 }
 
 /// Tous les processus de l'utilisateur courant.
@@ -74,11 +82,20 @@ pub fn user_procs() -> Vec<Proc> {
         pids
     };
     let uid = unsafe { libc::getuid() };
-    pids.into_iter().filter(|&pid| pid > 0).filter_map(proc_info).filter(|p| p.uid == uid).collect()
+    pids.into_iter()
+        .filter(|&pid| pid > 0)
+        .filter_map(proc_and_owner)
+        .filter(|p| p.1 == uid)
+        .map(|p| p.0)
+        .collect()
 }
 
-/// Ports TCP sur lesquels ce processus écoute, triés et sans doublon.
-pub fn listeners(pid: pid_t) -> Vec<Listener> {
+/// Ports TCP sur lesquels écoutent ces processus.
+pub fn listeners(pids: impl Iterator<Item = Pid>) -> HashMap<Pid, Vec<Listener>> {
+    pids.map(|pid| (pid, listeners_of(pid))).filter(|(_, l)| !l.is_empty()).collect()
+}
+
+fn listeners_of(pid: pid_t) -> Vec<Listener> {
     let entry = size_of::<libc::proc_fdinfo>();
     // SAFETY: tampon dimensionné par le premier appel ; `n` borne la lecture.
     let fds = unsafe {
@@ -196,6 +213,39 @@ fn parse_args(buf: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// Demande au processus de se fermer, ou l'y force.
+pub fn end(pid: Pid, force: bool) {
+    // SAFETY: simple envoi de signal ; `pid` est strictement positif.
+    unsafe { libc::kill(pid, if force { libc::SIGKILL } else { libc::SIGTERM }) };
+}
+
+pub fn open(target: &OsStr) -> bool {
+    std::process::Command::new("/usr/bin/open").arg(target).status().is_ok_and(|s| s.success())
+}
+
+/// Langue préférée, par exemple `fr-FR`.
+pub fn language() -> String {
+    NSLocale::preferredLanguages().firstObject().map(|l| l.to_string()).unwrap_or_default()
+}
+
+/// Exécutable embarqué dans une application (`Foo.app`). Python est l'exception :
+/// son interpréteur se trouve lui-même dans un `Python.app`.
+pub fn is_embedded(exe: &Path) -> bool {
+    let exe = exe.to_string_lossy();
+    exe.contains(".app/Contents/") && !exe.contains("/Python.app/Contents/MacOS/")
+}
+
+/// Programme fourni par le système, qui ne vient donc pas d'un projet.
+pub fn is_installed(exe: &Path) -> bool {
+    let system = ["/System", "/usr/bin", "/usr/sbin", "/usr/libexec", "/bin", "/sbin", "/Library/Apple"];
+    system.iter().any(|s| exe.starts_with(s))
+}
+
+/// Dossier de travail des services, pas d'un projet.
+pub fn is_system_dir(cwd: &Path) -> bool {
+    cwd == Path::new("/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,7 +255,7 @@ mod tests {
     fn voit_ses_propres_ports() {
         let v4 = TcpListener::bind("127.0.0.1:0").unwrap();
         let v6 = TcpListener::bind("[::1]:0").unwrap();
-        let found = listeners(std::process::id() as pid_t);
+        let found = listeners_of(own_pid());
         for l in [&v4, &v6] {
             let a = l.local_addr().unwrap();
             assert!(found.contains(&Listener { port: a.port(), addr: a.ip() }), "{a} dans {found:?}");

@@ -1,0 +1,45 @@
+name: Vérification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+      - run: cargo clippy --locked -- -D warnings
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+      - run: ./paquet/windows/creer-installateur.ps1
+        shell: pwsh
+      - name: Essai de l'installateur et de l'interface
+        run: ./paquet/windows/essai.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vigie-windows
+          path: |
+            dist/Vigie-Setup.exe
+            dist/Vigie-Setup.exe.sha256
+            dist/captures

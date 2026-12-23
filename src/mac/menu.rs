@@ -1,6 +1,6 @@
 //! Menu de l'icône de barre de menus, et menu principal de l'application.
 
-use crate::app::{Delegate, details, tag, uptime};
+use crate::app::{Delegate, tag};
 use crate::lang::{self, t};
 use crate::login;
 use crate::scan::Server;
@@ -24,7 +24,7 @@ pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &Has
         let subtitle = if stopping {
             t("Arrêt en cours…", "Stopping…").into()
         } else {
-            format!("{} · {}", details(server), uptime(server))
+            format!("{} · {}", server.details(), server.uptime())
         };
         entry.setSubtitle(Some(&NSString::from_str(&subtitle)));
         entry.setEnabled(!stopping);

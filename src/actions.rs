@@ -4,9 +4,8 @@
 use crate::lang::t;
 use crate::scan::{Port, Server};
 use crate::sys::{self, Proc};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -26,7 +25,7 @@ fn stop_tree(root: Proc, grace: Duration) -> Result<(), String> {
     }
     let mut targets = tree(root);
     for p in &targets {
-        signal(p, libc::SIGTERM);
+        end(p, false);
     }
     if wait_until_dead(&targets, grace) {
         return Ok(());
@@ -37,7 +36,7 @@ fn stop_tree(root: Proc, grace: Duration) -> Result<(), String> {
         targets.extend(tree(p).into_iter().skip(1));
     }
     for p in &targets {
-        signal(p, libc::SIGKILL);
+        end(p, true);
     }
     if wait_until_dead(&targets, Duration::from_secs(1)) {
         return Ok(());
@@ -60,7 +59,7 @@ fn tree(root: Proc) -> Vec<Proc> {
         }
         i += 1;
     }
-    found.retain(|p| p.pid as u32 != std::process::id());
+    found.retain(|p| p.pid != sys::own_pid());
     found
 }
 
@@ -69,10 +68,9 @@ fn alive(p: &Proc) -> bool {
     sys::proc_info(p.pid).is_some_and(|now| now.started_us == p.started_us)
 }
 
-fn signal(p: &Proc, signal: libc::c_int) {
+fn end(p: &Proc, force: bool) {
     if alive(p) {
-        // SAFETY: simple envoi de signal ; `pid` est strictement positif.
-        unsafe { libc::kill(p.pid, signal) };
+        sys::end(p.pid, force);
     }
 }
 
@@ -119,38 +117,43 @@ fn speaks_tls(port: &Port) -> bool {
     match stream.read(&mut first) {
         Ok(0) => true,
         Ok(_) => first[0] == 0x15,
-        Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        Err(e) => matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted),
     }
 }
 
 /// Ouvre une URL ou un dossier avec l'application par défaut.
 pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
-    match Command::new("/usr/bin/open").arg(target).status() {
-        Ok(status) if status.success() => Ok(()),
-        _ => Err(format!(
-            "{} {}",
-            t("macOS n'a pas pu ouvrir", "macOS could not open"),
-            target.to_string_lossy()
-        )),
+    if sys::open(target) {
+        return Ok(());
     }
+    Err(format!("{} {}", t("Impossible d'ouvrir", "Could not open"), target.to_string_lossy()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::process::{Child, Stdio};
+    use std::process::{Child, Command, Stdio};
 
-    fn sh(script: &str) -> (Child, Proc) {
-        let child = Command::new("/bin/sh").args(["-c", script]).stdout(Stdio::null()).spawn().unwrap();
-        sleep(Duration::from_millis(200));
-        let proc = sys::proc_info(child.id() as i32).unwrap();
+    fn run(program: &str, args: &[&str]) -> (Child, Proc) {
+        let child = Command::new(program).args(args).stdout(Stdio::null()).spawn().unwrap();
+        sleep(Duration::from_millis(if cfg!(windows) { 1500 } else { 200 }));
+        let proc = sys::proc_info(child.id() as sys::Pid).unwrap();
         (child, proc)
+    }
+
+    /// Un lanceur, un intermédiaire et une commande qui dure.
+    fn three_levels() -> (Child, Proc) {
+        if cfg!(windows) {
+            run("cmd", &["/c", "cmd /c ping -n 60 127.0.0.1"])
+        } else {
+            run("/bin/sh", &["-c", "sh -c 'sleep 60 & wait' & wait"])
+        }
     }
 
     #[test]
     fn arrete_tout_l_arbre() {
-        let (mut child, root) = sh("sh -c 'sleep 60 & wait' & wait");
+        let (mut child, root) = three_levels();
         let procs = tree(root);
         assert!(procs.len() >= 3, "{procs:?}");
         stop_tree(root, GRACE).unwrap();
@@ -158,9 +161,10 @@ mod tests {
         child.wait().unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn force_un_serveur_qui_ignore_l_arret() {
-        let (mut child, root) = sh("trap '' TERM; while :; do sleep 1; done");
+        let (mut child, root) = run("/bin/sh", &["-c", "trap '' TERM; while :; do sleep 1; done"]);
         stop_tree(root, Duration::from_millis(300)).unwrap();
         assert!(!alive(&root));
         child.wait().unwrap();
@@ -168,11 +172,11 @@ mod tests {
 
     #[test]
     fn ne_touche_pas_un_pid_reutilise() {
-        let (mut child, root) = sh("exec sleep 60");
+        let (mut child, root) = three_levels();
         let stale = Proc { started_us: root.started_us - 1, ..root };
         stop_tree(stale, GRACE).unwrap();
         assert!(alive(&root));
-        child.kill().unwrap();
+        stop_tree(root, GRACE).unwrap();
         child.wait().unwrap();
     }
 

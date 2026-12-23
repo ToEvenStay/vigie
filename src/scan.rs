@@ -1,12 +1,13 @@
 //! Repère les serveurs de développement parmi les processus qui écoutent.
 
-use crate::sys::{self, Listener, Proc};
-use libc::pid_t;
+use crate::lang;
+use crate::sys::{self, Listener, Pid, Proc};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Début de la plage des ports attribués au hasard par macOS.
+/// Début de la plage des ports attribués au hasard par le système.
 const EPHEMERAL: u16 = 49152;
 
 /// Fichiers qui signalent la racine d'un projet.
@@ -37,6 +38,7 @@ const RUNTIMES: &[&str] = &[
 /// Bases de données : affichées, mais sans page à ouvrir dans le navigateur.
 const DATABASES: &[(&str, &str)] = &[
     ("postgres", "PostgreSQL"),
+    ("memurai", "Redis"),
     ("redis-server", "Redis"),
     ("valkey-server", "Valkey"),
     ("mysqld", "MySQL"),
@@ -66,6 +68,9 @@ const NOT_SERVERS: &[&str] = &[
 const RUNNERS: &[&str] = &[
     "npm",
     "npx",
+    // Sous Windows, le processus garde le nom du script.
+    "npm-cli",
+    "npx-cli",
     "pnpm",
     "pnpx",
     "yarn",
@@ -162,6 +167,22 @@ impl Port {
     }
 }
 
+impl Server {
+    /// `Vite · main · apps/web`
+    pub fn details(&self) -> String {
+        let parts = [Some(&self.kind), self.branch.as_ref(), self.subdir.as_ref()];
+        parts.into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub fn uptime(&self) -> String {
+        lang::uptime(now_secs().saturating_sub(self.main.started_us / 1_000_000))
+    }
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 struct Candidate {
     proc: Proc,
     exe: String,
@@ -172,13 +193,15 @@ struct Candidate {
 
 pub fn scan() -> Vec<Server> {
     let home = std::env::home_dir().unwrap_or_default();
-    let procs: HashMap<pid_t, Proc> = sys::user_procs().into_iter().map(|p| (p.pid, p)).collect();
+    let procs: HashMap<Pid, Proc> = sys::user_procs().into_iter().map(|p| (p.pid, p)).collect();
 
-    let candidates: HashMap<pid_t, Candidate> =
-        procs.values().filter_map(|&proc| candidate(proc, &home)).map(|c| (c.proc.pid, c)).collect();
+    let candidates: HashMap<Pid, Candidate> = sys::listeners(procs.keys().copied())
+        .into_iter()
+        .filter_map(|(pid, listeners)| Some((pid, candidate(*procs.get(&pid)?, listeners, &home)?)))
+        .collect();
 
     // Un serveur et ses enfants (vite → workerd) ne forment qu'une seule ligne.
-    let mut groups: BTreeMap<pid_t, Vec<pid_t>> = BTreeMap::new();
+    let mut groups: BTreeMap<Pid, Vec<Pid>> = BTreeMap::new();
     for &pid in candidates.keys() {
         let top =
             ancestors(pid, &procs).filter(|p| candidates.contains_key(&p.pid)).last().map_or(pid, |p| p.pid);
@@ -211,39 +234,27 @@ pub fn scan() -> Vec<Server> {
     servers
 }
 
-fn candidate(proc: Proc, home: &Path) -> Option<Candidate> {
-    let listeners = sys::listeners(proc.pid);
-    if listeners.is_empty() {
-        return None;
-    }
+fn candidate(proc: Proc, listeners: Vec<Listener>, home: &Path) -> Option<Candidate> {
     let path = sys::exe_path(proc.pid)?;
     let cwd = sys::cwd(proc.pid)?;
     let args = sys::args(proc.pid);
-    let exe = file_name(&path);
+    let exe = exe_name(&path);
     is_dev_server(&path, &args, &cwd, home).then_some(Candidate { proc, exe, args, cwd, listeners })
 }
 
 fn is_dev_server(path: &Path, args: &[String], cwd: &Path, home: &Path) -> bool {
-    let exe = file_name(path);
+    let exe = exe_name(path);
     if database(&exe).is_some() {
         return true;
     }
-    if is_excluded(&exe, args) || in_app_bundle(path) || cwd == Path::new("/") {
+    if is_excluded(&exe, args) || sys::is_embedded(path) || sys::is_system_dir(cwd) {
         return false;
     }
     if is_runtime(&exe) {
         return true;
     }
     // Binaire compilé (Rust, Go, Swift…) : seulement s'il tourne dans un projet.
-    let system = ["/System", "/usr/bin", "/usr/sbin", "/usr/libexec", "/bin", "/sbin", "/Library/Apple"];
-    !system.iter().any(|s| path.starts_with(s)) && project_dir(cwd, home).is_some()
-}
-
-/// Exécutable embarqué dans une application (`Foo.app`). Python est l'exception :
-/// son interpréteur se trouve lui-même dans un `Python.app`.
-fn in_app_bundle(path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    path.contains(".app/Contents/") && !path.contains("/Python.app/Contents/MacOS/")
+    !sys::is_installed(path) && project_dir(cwd, home).is_some()
 }
 
 fn is_runtime(exe: &str) -> bool {
@@ -265,11 +276,13 @@ fn database(exe: &str) -> Option<&'static str> {
 /// script ou du module. Les dossiers et les autres arguments sont ignorés, pour
 /// qu'un projet nommé « vite » ou une option `--name serve` ne trompent personne.
 fn command_words(args: &[String]) -> impl Iterator<Item = &str> {
-    let title = args.first().and_then(|a| a.split_whitespace().next());
+    // macOS laisse un programme changer son titre (`npm run dev`) ; Windows donne
+    // toujours son chemin, qui peut contenir des espaces.
+    let title = args.first().map(|a| if cfg!(windows) { a } else { a.split(' ').next().unwrap_or(a) });
     let script = script(args);
     [title, script].into_iter().flatten().map(|w| {
-        let name = w.rsplit('/').next().unwrap_or(w);
-        ["js", "mjs", "cjs", "ts"]
+        let name = w.rsplit(['/', '\\']).next().unwrap_or(w);
+        ["js", "mjs", "cjs", "ts", "exe"]
             .iter()
             .find_map(|ext| name.strip_suffix(ext)?.strip_suffix('.'))
             .unwrap_or(name)
@@ -287,9 +300,13 @@ fn framework(exe: &str, args: &[String]) -> String {
         return found;
     }
     // Paquet npm ou script maison : `node_modules/astro/…`, `vite/scripts/dev.mjs`.
-    let path = script(args).unwrap_or_default();
-    let package = path.rsplit_once("node_modules/").map_or(path, |(_, p)| p);
-    if let Some(found) = package.rsplit('/').skip(1).take(3).find_map(lookup) {
+    let path = script(args).unwrap_or_default().replace('\\', "/");
+    if let Some((_, package)) = path.rsplit_once("node_modules/")
+        && let Some(found) = package.split('/').take(2).find_map(lookup)
+    {
+        return found;
+    }
+    if let Some(found) = path.rsplit('/').skip(1).take(3).find_map(lookup) {
         return found;
     }
     let lower = exe.to_lowercase();
@@ -354,8 +371,8 @@ fn host(addr: IpAddr) -> String {
 /// `localhost` ouvrirait alors toujours le même : on écrit l'adresse exacte.
 fn disambiguate_hosts(
     servers: &mut [Server],
-    candidates: &HashMap<pid_t, Candidate>,
-    groups: &BTreeMap<pid_t, Vec<pid_t>>,
+    candidates: &HashMap<Pid, Candidate>,
+    groups: &BTreeMap<Pid, Vec<Pid>>,
 ) {
     let mut seen: HashMap<u16, usize> = HashMap::new();
     for port in servers.iter().flat_map(|s| &s.ports) {
@@ -377,7 +394,7 @@ fn disambiguate_hosts(
     }
 }
 
-fn ancestors(pid: pid_t, procs: &HashMap<pid_t, Proc>) -> impl Iterator<Item = &Proc> {
+fn ancestors(pid: Pid, procs: &HashMap<Pid, Proc>) -> impl Iterator<Item = &Proc> {
     let mut current = pid;
     let mut visited = HashSet::from([pid]);
     std::iter::from_fn(move || {
@@ -395,15 +412,15 @@ fn ancestors(pid: pid_t, procs: &HashMap<pid_t, Proc>) -> impl Iterator<Item = &
 /// n'arrêter que celui qui est demandé.
 fn stop_root(
     server: &Candidate,
-    procs: &HashMap<pid_t, Proc>,
-    groups: &BTreeMap<pid_t, Vec<pid_t>>,
+    procs: &HashMap<Pid, Proc>,
+    groups: &BTreeMap<Pid, Vec<Pid>>,
     home: &Path,
 ) -> Proc {
     let mut root = server.proc;
     let project = Project::top(&server.cwd, home);
     for parent in ancestors(server.proc.pid, procs) {
         let args = sys::args(parent.pid);
-        let exe = sys::exe_path(parent.pid).map(|p| file_name(&p)).unwrap_or_default();
+        let exe = sys::exe_path(parent.pid).map(|p| exe_name(&p)).unwrap_or_default();
         let shared = groups
             .keys()
             .any(|&other| other != server.proc.pid && ancestors(other, procs).any(|a| a.pid == parent.pid));
@@ -424,7 +441,13 @@ fn stop_root(
 }
 
 fn is_shell_wrapper(exe: &str, args: &[String]) -> bool {
-    ["sh", "bash", "zsh", "dash"].contains(&exe) && args.get(1).is_some_and(|a| a == "-c")
+    let option = if exe == "cmd" { "/c" } else { "-c" };
+    ["sh", "bash", "zsh", "dash", "cmd"].contains(&exe)
+        && args
+            .iter()
+            .skip(1)
+            .take_while(|a| a.starts_with(['-', '/']))
+            .any(|a| a.eq_ignore_ascii_case(option))
 }
 
 fn is_launcher(exe: &str, args: &[String], cwd: &Path, project: Option<&Path>) -> bool {
@@ -468,7 +491,7 @@ impl Project {
             .strip_prefix(&top)
             .ok()
             .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.display().to_string());
+            .map(|p| p.display().to_string().replace('\\', "/"));
         let (name, branch) = match git_dir(&top) {
             Some((git, repo)) => (file_name(&repo), branch(&git)),
             None => (file_name(&top), None),
@@ -506,6 +529,12 @@ fn branch(git: &Path) -> Option<String> {
     Some(head.trim().strip_prefix("ref: refs/heads/")?.to_owned())
 }
 
+/// Nom de l'exécutable. Windows ignore la casse et ajoute `.exe`.
+fn exe_name(path: &Path) -> String {
+    let name = file_name(path);
+    if cfg!(windows) { name.to_lowercase().trim_end_matches(".exe").to_owned() } else { name }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
@@ -537,6 +566,9 @@ mod tests {
             ("python3 -m http.server 8000", "Python HTTP"),
             ("python3 manage.py runserver", "Django"),
             ("node server.js --name vite", "Node.js"),
+            (r"node C:\p\node_modules\vite\bin\vite.js dev", "Vite"),
+            (r"node C:\p\node_modules\next\dist\server\lib\start-server.js", "Next.js"),
+            (r"python C:\p\.venv\Scripts\uvicorn.exe main:app", "Uvicorn"),
         ] {
             let exe = if cmd.starts_with("python") { "Python" } else { "node" };
             assert_eq!(framework(exe, &argv(cmd)), expected, "{cmd}");
@@ -553,6 +585,7 @@ mod tests {
         assert_eq!(numbers(&pick_ports(vec![on(9229, "127.0.0.1")], &[])), [9229]);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn ecarte_ce_qui_n_est_pas_un_serveur_de_dev() {
         let home = Path::new("/Users/x");
@@ -569,6 +602,27 @@ mod tests {
         assert!(!dev("/opt/homebrew/bin/node", "node daemon.js", Path::new("/")));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn ecarte_ce_qui_n_est_pas_un_serveur_de_dev() {
+        let home = std::env::home_dir().unwrap();
+        let here = std::env::current_dir().unwrap();
+        let dev = |path: &str, cmd: &str, cwd: &Path| is_dev_server(Path::new(path), &argv(cmd), cwd, &home);
+        let temp = Path::new(r"D:\essai");
+        assert!(dev(r"C:\Program Files\nodejs\node.exe", "node server.js", temp));
+        assert!(dev(
+            r"C:\Program Files\PostgreSQL\18\bin\postgres.exe",
+            "postgres",
+            Path::new(r"C:\Windows")
+        ));
+        assert!(dev(r"D:\p\target\debug\api.exe", "api", &here));
+        assert!(!dev(r"D:\p\target\debug\api.exe", "api", temp));
+        assert!(!dev(r"C:\sdk\platform-tools\adb.exe", "adb", &here));
+        assert!(!dev(r"C:\Program Files\Foo\foo.exe", "foo", &here));
+        assert!(!dev(r"C:\Program Files\Adobe\node.exe", "node a.js", Path::new(r"C:\Program Files\Adobe")));
+        assert!(!dev(r"C:\Windows\System32\svchost.exe", "svchost", Path::new(r"C:\Windows\System32")));
+    }
+
     #[test]
     fn ne_remonte_jamais_a_un_agent_ou_un_terminal() {
         let here = std::env::current_dir().unwrap();
@@ -583,6 +637,9 @@ mod tests {
         assert!(!ok("zsh", "-zsh"));
         assert!(!ok("Terminal", "Terminal"));
         assert!(!is_shell_wrapper("zsh", &argv("-zsh")));
+        assert!(is_shell_wrapper("cmd", &argv("cmd.exe /d /s /c vite")));
+        assert!(!is_shell_wrapper("cmd", &argv("cmd.exe /k dev.bat")));
+        assert!(ok("node", r"node C:\nodejs\node_modules\npm\bin\npm-cli.js run dev"));
     }
 
     #[test]
@@ -599,7 +656,7 @@ mod tests {
         let p = Project::find(&tree.join("apps/web"), Path::new("/Users/x"));
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(p.name, "Hub");
-        assert_eq!(p.subdir.as_deref(), Some("apps/web"));
+        assert_eq!(p.subdir.map(PathBuf::from), Some(PathBuf::from("apps/web")));
         assert_eq!(p.branch.as_deref(), Some("feat/menu"));
     }
 }

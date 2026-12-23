@@ -1,6 +1,6 @@
 //! Fenêtre : un serveur par ligne, avec ses adresses et un bouton d'arrêt.
 
-use crate::app::{Delegate, details, tag, uptime};
+use crate::app::{Delegate, tag};
 use crate::lang::{self, t};
 use crate::scan::Server;
 use objc2::rc::Retained;
@@ -104,7 +104,7 @@ fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
 pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSView> {
     let mtm = delegate.mtm();
     let name = label(&server.project, 13.0, true, mtm);
-    let info = label(&format!("{} · {}", details(server), uptime(server)), 11.0, false, mtm);
+    let info = label(&format!("{} · {}", server.details(), server.uptime()), 11.0, false, mtm);
     let text = stack(&[&name, &info], NSUserInterfaceLayoutOrientation::Vertical, 2.0, mtm);
     text.setAlignment(NSLayoutAttribute::Leading);
     text.setToolTip(Some(&NSString::from_str(&server.dir.to_string_lossy())));

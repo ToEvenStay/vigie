@@ -1,0 +1,141 @@
+﻿# Essai de bout en bout, pour une machine jetable : installe Vigie, lance de vrais
+# serveurs, les regarde, les arrête, puis désinstalle.
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+if (-not $env:CI) { throw 'Cet essai installe et désinstalle Vigie : il est réservé aux machines de GitHub.' }
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace Win -Name Api -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+'@
+$captures = New-Item -ItemType Directory -Force dist\captures
+$failures = 0
+
+function Check($name, $ok) {
+    Write-Host ($ok ? "ok      $name" : "ECHEC   $name")
+    if (-not $ok) { $script:failures++ }
+}
+function Wait-For($seconds, $condition) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        if (& $condition) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    return $false
+}
+function Capture($name) {
+    $b = [Windows.Forms.SystemInformation]::VirtualScreen
+    $image = New-Object Drawing.Bitmap $b.Width, $b.Height
+    [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+    $image.Save("$captures\$name.png")
+}
+function Listening($port) { [bool](Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Ignore) }
+function Window { [Win.Api]::FindWindowW('VigieWindow', $null) }
+function Buttons {
+    $root = [Windows.Automation.AutomationElement]::FromHandle((Window))
+    $type = [Windows.Automation.AutomationElement]::ControlTypeProperty
+    $button = [Windows.Automation.ControlType]::Button
+    $all = $root.FindAll('Children', (New-Object Windows.Automation.PropertyCondition $type, $button))
+    @($all | ForEach-Object { $_ })
+}
+function List { (& $exe --list | Out-String).Trim() }
+function Open-Menu {
+    $point = [IntPtr]((150 -shl 16) -bor 760)
+    [void][Win.Api]::PostMessageW((Window), 0x8001, $point, [IntPtr]0x7B)
+    Start-Sleep -Milliseconds 900
+}
+
+# Trois projets, lancés comme on le fait d'habitude.
+$work = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\projets"
+$shop = New-Item -ItemType Directory -Force "$work\boutique"
+Set-Content "$shop\package.json" '{"scripts":{"dev":"node server.js"}}'
+Set-Content "$shop\server.js" 'require("http").createServer((q, r) => r.end("ok")).listen(3100)'
+git -C $shop init -q -b essai
+$docs = New-Item -ItemType Directory -Force "$work\docs & notes"
+Set-Content "$docs\pyproject.toml" ''
+$api = New-Item -ItemType Directory -Force "$work\api"
+Set-Content "$api\package.json" '{}'
+Set-Content "$api\keep.js" 'const {fork} = require("child_process"); const go = () => fork("./web.js").on("exit", go); go()'
+Set-Content "$api\web.js" 'require("http").createServer((q, r) => r.end("ok")).listen(3200, "127.0.0.1")'
+Start-Process cmd '/c npm run dev' -WorkingDirectory $shop -WindowStyle Hidden
+Start-Process python '-m http.server 8123' -WorkingDirectory $docs -WindowStyle Hidden
+Start-Process node 'keep.js' -WorkingDirectory $api -WindowStyle Hidden
+Check 'les serveurs d''essai démarrent' (Wait-For 60 { (Listening 3100) -and (Listening 3200) -and (Listening 8123) })
+
+Start-Process dist\Vigie-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /LOG=dist\captures\installation.log' -Wait
+$exe = "$env:LOCALAPPDATA\Programs\Vigie\vigie.exe"
+Check 'installée pour l''utilisateur' (Test-Path $exe)
+Check 'raccourci du menu Démarrer' (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vigie.lnk")
+
+$list = List
+Write-Host $list
+Check 'npm run dev reconnu, avec sa branche' ($list -match 'boutique\s+localhost:3100\s+Node\.js · essai')
+Check 'python -m http.server reconnu' ($list -match 'docs & notes\s+localhost:8123\s+Python HTTP')
+Check 'serveur relancé par un script reconnu' ($list -match 'api\s+localhost:3200\s+Node\.js')
+Check 'rien d''autre n''est listé' ($list -match '(?m)^3 servers running')
+
+$time = Measure-Command { List | Out-Null }
+Write-Host "Un scan complet, démarrage compris : $([int]$time.TotalMilliseconds) ms"
+
+Start-Process $exe
+Check 'la fenêtre s''ouvre' (Wait-For 15 { (Window) -ne 0 -and [Win.Api]::IsWindowVisible((Window)) })
+[void][Win.Api]::SetWindowPos((Window), 0, 20, 20, 0, 0, 0x5)
+Start-Sleep 2
+Capture '1-fenetre'
+$process = Get-Process vigie
+Check 'neuf boutons accessibles' ((Buttons).Count -eq 9)
+
+Start-Process $exe
+Start-Sleep 1
+Check 'une seule Vigie à la fois' (@(Get-Process vigie).Count -eq 1)
+
+Open-Menu
+Capture '2-menu'
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep -Milliseconds 300
+
+# L'ordre est alphabétique : api, boutique, docs.
+$stops = Buttons | Where-Object { $_.Current.Name -eq 'Stop' }
+$stops[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+Check 'arrêter le serveur relancé par un script' (Wait-For 10 { -not (Listening 3200) })
+Start-Sleep 2
+Check 'il ne revient pas' (-not (Listening 3200))
+Check 'les autres restent' ((Listening 3100) -and (Listening 8123))
+$stops = Buttons | Where-Object { $_.Current.Name -eq 'Stop' }
+$stops[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+Check 'arrêter npm run dev' (Wait-For 10 { -not (Listening 3100) })
+Check 'npm est arrêté aussi' (Wait-For 5 { -not (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -match 'npm-cli') })
+Check 'python reste' (Listening 8123)
+
+$copy = Buttons | Where-Object { $_.Current.Name -eq 'Copy' }
+$copy.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+Check 'copier l''adresse' (Wait-For 5 { (Get-Clipboard) -eq 'http://localhost:8123' })
+
+Get-Process python | Stop-Process -Force
+Start-Sleep 3
+Capture '3-vide'
+
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Open-Menu
+[Windows.Forms.SendKeys]::SendWait('o')
+Start-Sleep 1
+$value = (Get-ItemProperty $run -ErrorAction Ignore).Vigie
+Check 'ouverture au démarrage activée' ($value -eq "`"$exe`" --hidden")
+
+# Fermer la fenêtre laisse l'icône ; la charge doit alors être minuscule.
+[void][Win.Api]::PostMessageW((Window), 0x10, 0, 0)
+Start-Sleep 1
+Check 'fermer masque la fenêtre sans quitter' (-not [Win.Api]::IsWindowVisible((Window)) -and -not $process.HasExited)
+$process.Refresh(); $before = $process.TotalProcessorTime
+Start-Sleep 20
+$process.Refresh(); $used = ($process.TotalProcessorTime - $before).TotalMilliseconds
+Write-Host "Fenêtre fermée : $([math]::Round($used / 200, 2)) % d'un cœur, $([int]($process.PrivateMemorySize64 / 1MB)) Mo"
+
+Start-Process "$env:LOCALAPPDATA\Programs\Vigie\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+Check 'désinstallation complète' (Wait-For 15 { -not (Test-Path $exe) -and -not (Get-Process vigie -ErrorAction Ignore) })
+Check 'ouverture au démarrage retirée' (-not (Get-ItemProperty $run -ErrorAction Ignore).Vigie)
+
+if ($failures) { throw "$failures vérification(s) en échec" }
