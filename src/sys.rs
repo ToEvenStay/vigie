@@ -1,0 +1,230 @@
+//! Accès bas niveau aux processus macOS via libproc et sysctl.
+//! Aucun programme externe (`lsof`, `ps`) n'est lancé.
+
+use libc::{c_int, c_void, pid_t};
+use std::ffi::OsStr;
+use std::mem::{size_of, zeroed};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+
+const PROC_PIDFDSOCKETINFO: c_int = 3;
+const PROX_FDTYPE_SOCKET: u32 = 2;
+
+/// Décalages dans `struct socket_fdinfo` (<sys/proc_info.h>), que la crate
+/// `libc` n'expose pas. Cette structure fait partie de l'ABI publique de macOS.
+mod socket_fdinfo {
+    pub const SIZE: usize = 792;
+    pub const KIND: usize = 256;
+    pub const LOCAL_PORT: usize = 268;
+    pub const VFLAG: usize = 288;
+    pub const LOCAL_ADDR: usize = 312;
+    pub const TCP_STATE: usize = 344;
+
+    pub const KIND_TCP: i32 = 2;
+    pub const STATE_LISTEN: i32 = 1;
+    pub const VFLAG_IPV4: u8 = 1;
+}
+
+/// Identité d'un processus. Le couple (pid, démarrage) évite de confondre
+/// deux processus si macOS réutilise un pid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: pid_t,
+    pub ppid: pid_t,
+    pub uid: u32,
+    /// Heure de démarrage en microsecondes depuis l'époque Unix.
+    pub started_us: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Listener {
+    pub port: u16,
+    pub addr: IpAddr,
+}
+
+pub fn proc_info(pid: pid_t) -> Option<Proc> {
+    const SIZE: c_int = size_of::<libc::proc_bsdinfo>() as c_int;
+    // SAFETY: `proc_bsdinfo` est une structure C sans invariant, et la taille
+    // passée est celle du tampon.
+    let (n, info) = unsafe {
+        let mut info: libc::proc_bsdinfo = zeroed();
+        let ptr = (&raw mut info).cast::<c_void>();
+        let n = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, ptr, SIZE);
+        (n, info)
+    };
+    // Un zombie n'attend plus que d'être ramassé par son parent : il est mort.
+    (n == SIZE && info.pbi_status != libc::SZOMB).then_some(Proc {
+        pid,
+        ppid: info.pbi_ppid as pid_t,
+        uid: info.pbi_uid,
+        started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+    })
+}
+
+/// Tous les processus de l'utilisateur courant.
+pub fn user_procs() -> Vec<Proc> {
+    // SAFETY: appels libproc avec des tampons dont la taille est exacte.
+    let pids = unsafe {
+        let estimate = libc::proc_listallpids(std::ptr::null_mut(), 0).max(0) as usize;
+        let mut pids: Vec<pid_t> = vec![0; estimate + 64];
+        let bytes = (pids.len() * size_of::<pid_t>()) as c_int;
+        let n = libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes).max(0) as usize;
+        pids.truncate(n);
+        pids
+    };
+    let uid = unsafe { libc::getuid() };
+    pids.into_iter().filter(|&pid| pid > 0).filter_map(proc_info).filter(|p| p.uid == uid).collect()
+}
+
+/// Ports TCP sur lesquels ce processus écoute, triés et sans doublon.
+pub fn listeners(pid: pid_t) -> Vec<Listener> {
+    let entry = size_of::<libc::proc_fdinfo>();
+    // SAFETY: tampon dimensionné par le premier appel ; `n` borne la lecture.
+    let fds = unsafe {
+        let need = libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0);
+        if need <= 0 {
+            return Vec::new();
+        }
+        let mut fds: Vec<libc::proc_fdinfo> = vec![zeroed(); need as usize / entry + 16];
+        let bytes = (fds.len() * entry) as c_int;
+        let ptr = fds.as_mut_ptr().cast();
+        let n = libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, ptr, bytes);
+        fds.truncate(n.max(0) as usize / entry);
+        fds
+    };
+    let mut found: Vec<Listener> = fds
+        .iter()
+        .filter(|fd| fd.proc_fdtype == PROX_FDTYPE_SOCKET)
+        .filter_map(|fd| socket_listener(pid, fd.proc_fd))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn socket_listener(pid: pid_t, fd: i32) -> Option<Listener> {
+    use socket_fdinfo as s;
+    // Aligné sur 8 octets comme la structure C.
+    let mut words = [0u64; s::SIZE / 8];
+    // SAFETY: le tampon fait exactement `SIZE` octets.
+    let n = unsafe {
+        let ptr = words.as_mut_ptr().cast();
+        libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, ptr, s::SIZE as c_int)
+    };
+    if n != s::SIZE as c_int {
+        return None;
+    }
+    // SAFETY: relecture du même tampon en octets.
+    let buf: &[u8; s::SIZE] = unsafe { &*words.as_ptr().cast() };
+    let int = |at: usize| i32::from_ne_bytes(buf[at..at + 4].try_into().unwrap());
+    if int(s::KIND) != s::KIND_TCP || int(s::TCP_STATE) != s::STATE_LISTEN {
+        return None;
+    }
+    let port = u16::from_be_bytes([buf[s::LOCAL_PORT], buf[s::LOCAL_PORT + 1]]);
+    let raw: [u8; 16] = buf[s::LOCAL_ADDR..s::LOCAL_ADDR + 16].try_into().unwrap();
+    // Une socket IPv6 « double pile » porte les deux drapeaux et l'adresse `::`.
+    let v6 = Ipv6Addr::from(raw);
+    let addr = if buf[s::VFLAG] == s::VFLAG_IPV4 {
+        IpAddr::V4(Ipv4Addr::new(raw[12], raw[13], raw[14], raw[15]))
+    } else {
+        IpAddr::V6(v6)
+    };
+    (port != 0).then_some(Listener { port, addr })
+}
+
+pub fn exe_path(pid: pid_t) -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: la taille passée est celle du tampon.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (n > 0).then(|| PathBuf::from(OsStr::from_bytes(&buf[..n as usize])))
+}
+
+pub fn cwd(pid: pid_t) -> Option<PathBuf> {
+    const SIZE: c_int = size_of::<libc::proc_vnodepathinfo>() as c_int;
+    // SAFETY: structure C sans invariant, taille exacte. `vip_path` est un
+    // tableau contigu de MAXPATHLEN octets.
+    unsafe {
+        let mut info: libc::proc_vnodepathinfo = zeroed();
+        let ptr = (&raw mut info).cast();
+        if libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, ptr, SIZE) != SIZE {
+            return None;
+        }
+        let path = &info.pvi_cdir.vip_path;
+        let bytes = std::slice::from_raw_parts(path.as_ptr().cast::<u8>(), size_of_val(path));
+        let len = bytes.iter().position(|&b| b == 0)?;
+        (len > 0).then(|| PathBuf::from(OsStr::from_bytes(&bytes[..len])))
+    }
+}
+
+/// Arguments de la commande. Les variables d'environnement, présentes dans le
+/// même tampon et parfois secrètes, ne sont jamais lues.
+pub fn args(pid: pid_t) -> Vec<String> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size = 0usize;
+    // SAFETY: protocole sysctl habituel, taille puis contenu.
+    let buf = unsafe {
+        let null = std::ptr::null_mut();
+        if libc::sysctl(mib.as_mut_ptr(), 3, null, &mut size, null, 0) != 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; size];
+        if libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, null, 0) != 0 {
+            return Vec::new();
+        }
+        buf.truncate(size);
+        buf
+    };
+    parse_args(&buf)
+}
+
+/// Format : argc (i32), chemin de l'exécutable, zéros de bourrage, arguments.
+fn parse_args(buf: &[u8]) -> Vec<String> {
+    let Some((argc, rest)) = buf.split_first_chunk::<4>() else {
+        return Vec::new();
+    };
+    let argc = i32::from_ne_bytes(*argc).max(0) as usize;
+    let Some(end) = rest.iter().position(|&b| b == 0) else {
+        return Vec::new();
+    };
+    let rest = &rest[end..];
+    let start = rest.iter().position(|&b| b != 0).unwrap_or(rest.len());
+    rest[start..]
+        .split(|&b| b == 0)
+        .take(argc)
+        .map(|a| String::from_utf8_lossy(a).trim_end().to_owned())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn voit_ses_propres_ports() {
+        let v4 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let v6 = TcpListener::bind("[::1]:0").unwrap();
+        let found = listeners(std::process::id() as pid_t);
+        for l in [&v4, &v6] {
+            let a = l.local_addr().unwrap();
+            assert!(found.contains(&Listener { port: a.port(), addr: a.ip() }), "{a} dans {found:?}");
+        }
+    }
+
+    #[test]
+    fn lit_son_propre_processus() {
+        let pid = std::process::id() as pid_t;
+        assert_eq!(cwd(pid), std::env::current_dir().ok());
+        assert_eq!(args(pid), std::env::args().collect::<Vec<_>>());
+        assert_eq!(proc_info(pid).unwrap().ppid, unsafe { libc::getppid() });
+    }
+
+    #[test]
+    fn ne_lit_pas_l_environnement() {
+        let mut buf = 2i32.to_ne_bytes().to_vec();
+        buf.extend(b"/bin/node\0\0\0\0node\0vite\0SECRET=1\0");
+        assert_eq!(parse_args(&buf), ["node", "vite"]);
+        assert!(parse_args(&[1, 0]).is_empty());
+    }
+}

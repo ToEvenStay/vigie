@@ -1,0 +1,19 @@
+[package]
+name = "vigie"
+version = "0.1.0"
+edition = "2024"
+description = "Voir, ouvrir et arrêter les serveurs de développement (macOS)"
+
+[dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+dispatch2 = "0.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
