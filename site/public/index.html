@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vigie : vos serveurs de développement, à portée de clic</title>
-<meta name="description" content="Petite app macOS gratuite et open source qui montre les serveurs de développement lancés sur votre Mac, les ouvre et les arrête.">
+<meta name="description" content="Petite app gratuite et open source, pour Mac et Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
 <link rel="canonical" href="https://vigie.toevenstay.com/">
 <link rel="alternate" hreflang="fr" href="https://vigie.toevenstay.com/">
 <link rel="alternate" hreflang="en" href="https://vigie.toevenstay.com/en/">
 <link rel="alternate" hreflang="x-default" href="https://vigie.toevenstay.com/en/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Vigie : vos serveurs de développement, à portée de clic">
-<meta property="og:description" content="Petite app macOS gratuite et open source qui montre les serveurs de développement lancés sur votre Mac, les ouvre et les arrête.">
+<meta property="og:description" content="Petite app gratuite et open source, pour Mac et Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
 <meta property="og:url" content="https://vigie.toevenstay.com/">
 <meta property="og:image" content="https://vigie.toevenstay.com/og-fr.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -40,9 +40,9 @@
 <main id="main" class="wrap hero">
 <div>
 <h1>Une vigie pour vos ports.</h1>
-<p class="lead">Vigie montre tous les serveurs de développement lancés sur votre Mac. Un clic pour les ouvrir, un clic pour les arrêter.</p>
-<p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Installer sur Mac</a><a href="https://github.com/ToEvenStay/vigie">Voir le code</a></p>
-<p class="note">Gratuit et open source. Mac Apple Silicon, macOS 14.4 ou plus récent.</p>
+<p class="lead">Vigie montre les serveurs de développement lancés sur votre ordinateur. Un clic pour les ouvrir, un clic pour les arrêter.</p>
+<p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Installer Vigie</a><a href="https://github.com/ToEvenStay/vigie">Voir le code</a></p>
+<p class="note">Gratuit et open source, pour Mac et Windows.</p>
 </div>
 <section class="demo" aria-label="Démo de Vigie" data-many="% serveurs en cours" data-one="1 serveur en cours" data-none="Aucun serveur en cours" data-stopping="Arrêt en cours…" data-stopped="« % » est arrêté, son pavillon est descendu." data-opened="Dans l’app, % s’ouvrirait dans votre navigateur." data-hint="Une démo : arrêtez un serveur, son pavillon descend.">
 <div class="window">
@@ -64,18 +64,18 @@
 </div>
 
 <div class="wrap verbs">
-<section class="verb"><h2>Voir</h2><div><p>Le projet, le framework, la branche Git, le port et la durée. Fini de chercher ce qui occupe le port 3000.</p><p>La liste se met à jour seule, dans une fenêtre ou sous l’icône de la barre de menus. Vos autres apps n’y figurent pas.</p></div></section>
+<section class="verb"><h2>Voir</h2><div><p>Le projet, le framework, la branche Git, le port et la durée. Fini de chercher ce qui occupe le port 3000.</p><p>La liste se met à jour seule, dans une fenêtre ou sous son icône près de l’horloge. Vos autres apps n’y figurent pas.</p></div></section>
 <section class="verb"><h2>Ouvrir</h2><div><p>La bonne adresse s’ouvre dans votre navigateur, en http ou en https selon le serveur.</p><p>Vous pouvez aussi copier l’adresse, ou ouvrir le dossier du projet.</p></div></section>
-<section class="verb"><h2>Arrêter</h2><div><p>Vigie arrête le serveur et ce qui l’a lancé, comme <code>npm run dev</code>. Il ne redémarre donc pas tout seul.</p><p>Votre terminal et votre éditeur restent ouverts. Le serveur a trois secondes pour se fermer proprement avant d’être forcé.</p></div></section>
+<section class="verb"><h2>Arrêter</h2><div><p>Vigie arrête le serveur et ce qui l’a lancé, comme <code>npm run dev</code>. Il ne redémarre donc pas tout seul.</p><p>Votre terminal et votre éditeur restent ouverts. Sur Mac, le serveur a trois secondes pour se fermer proprement ; sous Windows, il est coupé tout de suite.</p></div></section>
 </div>
 
 <section class="install" id="install">
 <div class="wrap">
 <h2>Installer Vigie</h2>
-<p>Vigie n’est pas signée par un compte développeur Apple payant. macOS bloque donc sa première ouverture quand elle vient du navigateur, et il faut l’autoriser une fois.</p>
+<p>Vigie n’est pas signée par un certificat payant. Votre système affiche donc un avertissement à la première ouverture, à passer une seule fois.</p>
 <div class="ways">
-<div><h3>Avec le fichier</h3><ol><li>Ouvrez <code>Vigie.dmg</code> et glissez Vigie dans Applications.</li><li>Ouvrez Vigie. macOS affiche un avertissement : fermez-le.</li><li>Dans Réglages Système, Confidentialité et sécurité, cliquez sur « Ouvrir quand même ».</li></ol><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg"><svg aria-hidden="true"><use href="#down"/></svg>Télécharger Vigie.dmg</a></div>
-<div><h3>Avec le Terminal</h3><p>Une seule commande, sans l’étape d’autorisation :</p><div class="command"><pre id="command">curl -fsSL https://vigie.toevenstay.com/install.sh | sh</pre><button type="button" data-copy="Copié">Copier</button></div><p>Elle télécharge la dernière version depuis GitHub, vérifie son empreinte et la copie dans Applications, sans mot de passe administrateur. <a href="/install.sh">Lire le script</a></p></div>
+<div><h3>Sur Mac</h3><p>Apple Silicon, macOS 14.4 ou plus récent.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg"><svg aria-hidden="true"><use href="#down"/></svg>Télécharger pour Mac</a><ol><li>Ouvrez <code>Vigie.dmg</code> et glissez Vigie dans Applications.</li><li>Ouvrez Vigie. macOS affiche un avertissement : fermez-le.</li><li>Dans Réglages Système, Confidentialité et sécurité, cliquez sur « Ouvrir quand même ».</li></ol><p>Ou dans le Terminal, sans avertissement :</p><div class="command"><pre id="command">curl -fsSL https://vigie.toevenstay.com/install.sh | sh</pre><button type="button" data-copy="Copié">Copier</button></div><p>La commande télécharge la dernière version depuis GitHub, vérifie son empreinte et la copie dans Applications. <a href="/install.sh">Lire le script</a></p></div>
+<div><h3>Sous Windows</h3><p>Windows 10 ou 11, 64 bits.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Télécharger pour Windows</a><ol><li>Ouvrez <code>Vigie-Setup.exe</code>.</li><li>Si un écran bleu apparaît, cliquez sur « Informations complémentaires », puis « Exécuter quand même ».</li><li>Suivez l’installation. Elle ne demande pas de droits administrateur.</li></ol><p>L’icône se trouve près de l’horloge, parfois derrière la petite flèche. Glissez-la dans la barre des tâches pour la garder visible.</p></div>
 </div>
 </div>
 </section>
@@ -83,10 +83,10 @@
 <section class="wrap more">
 <h2>Bon à savoir</h2>
 <dl class="facts">
-<div><dt>Légère</dt><dd>Écrite en Rust, sans navigateur embarqué. Moins de 1 Mo à télécharger, et environ 0,1 % de processeur quand la fenêtre est fermée.</dd></div>
-<div><dt>Rien ne sort de votre Mac</dt><dd>Pas de compte, pas de statistiques. Vigie ne contacte que vos propres serveurs, au moment où vous ouvrez ou copiez une adresse.</dd></div>
-<div><dt>Ce qu’elle ne montre pas</dt><dd>Les conteneurs Docker et les serveurs lancés avec <code>sudo</code> n’apparaissent pas.</dd></div>
-<div><dt>Et Windows ?</dt><dd>Une version Windows est prévue. Elle sera annoncée ici et sur GitHub.</dd></div>
+<div><dt>Légère</dt><dd>Écrite en Rust, sans navigateur embarqué. Moins de @TAILLE@ Mo à télécharger, et presque aucun processeur quand la fenêtre est fermée.</dd></div>
+<div><dt>Rien ne sort de votre ordinateur</dt><dd>Pas de compte, pas de statistiques. Vigie ne contacte que vos propres serveurs, au moment où vous ouvrez ou copiez une adresse.</dd></div>
+<div><dt>Ce qu’elle ne montre pas</dt><dd>Les conteneurs Docker, les serveurs dans WSL et ceux lancés avec <code>sudo</code> ou en administrateur n’apparaissent pas.</dd></div>
+<div><dt>Mises à jour</dt><dd>Vigie ne se met pas à jour toute seule. Son menu ouvre cette page, où se trouve toujours la dernière version.</dd></div>
 </dl>
 </section>
 

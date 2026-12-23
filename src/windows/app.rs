@@ -1,11 +1,11 @@
 //! Interface Windows : icône dans la zone de notification et fenêtre, avec les
 //! contrôles du système pour garder le clavier et les lecteurs d'écran.
 
-use crate::actions;
+use crate::actions::{self, Stopped};
 use crate::lang::{self, t};
 use crate::login;
 use crate::scan::{self, Port, Server, now_secs};
-use crate::sys::{Pid, wide};
+use crate::sys::{Owner, Pid, wide};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -83,6 +83,8 @@ enum Action {
     Copy(Server, Port),
     Folder(Server),
     Stop(Server),
+    ShowOwner(Server),
+    Restart(Stopped),
 }
 
 impl Action {
@@ -103,6 +105,7 @@ struct State {
     hwnd: Cell<HWND>,
     servers: RefCell<Vec<Server>>,
     stopping: RefCell<HashSet<Pid>>,
+    stopped: RefCell<Vec<Stopped>>,
     /// Contrôles de la liste, recréés quand elle change.
     controls: RefCell<Vec<HWND>>,
     /// Textes en gris, dont les durées avancent chaque minute.
@@ -125,6 +128,7 @@ thread_local! {
         hwnd: Cell::new(null_mut()),
         servers: RefCell::new(Vec::new()),
         stopping: RefCell::new(HashSet::new()),
+        stopped: RefCell::new(Vec::new()),
         controls: RefCell::new(Vec::new()),
         infos: RefCell::new(Vec::new()),
         actions: RefCell::new(Vec::new()),
@@ -242,6 +246,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 _ => {}
             },
             WM_COMMAND => command(w & 0xffff, (w >> 16 & 0xffff) as u32),
+            WM_CONTEXTMENU => show_row_menu((l & 0xffff) as i16 as i32, (l >> 16 & 0xffff) as i16 as i32),
             WM_SIZE => rebuild(),
             WM_VSCROLL => scroll_bar((w & 0xffff) as i32),
             WM_MOUSEWHEEL => {
@@ -332,7 +337,8 @@ fn show_window() {
 
 /// Rescanne et ne redessine que si quelque chose a changé.
 fn refresh() {
-    let servers = scan::scan();
+    let mut servers = scan::scan();
+    with(|s| scan::steady_memory(&s.servers.borrow(), &mut servers));
     let (changed, minute) = with(|s| {
         s.stopping.borrow_mut().retain(|pid| servers.iter().any(|s| s.main.pid == *pid));
         let changed = *s.servers.borrow() != servers;
@@ -348,17 +354,13 @@ fn refresh() {
         let texts = with(|s| {
             let servers = s.servers.borrow();
             let infos = s.infos.borrow();
-            let texts = servers.iter().map(info_text).collect::<Vec<_>>();
+            let texts = servers.iter().map(Server::summary).collect::<Vec<_>>();
             infos.iter().copied().zip(texts).collect::<Vec<_>>()
         });
         for (label, text) in texts {
             set_text(label, &text);
         }
     }
-}
-
-fn info_text(server: &Server) -> String {
-    format!("{} · {}", server.details(), server.uptime())
 }
 
 fn draw() {
@@ -483,7 +485,7 @@ fn row(server: &Server, stopping: bool, y: i32, width: i32) {
 
     let text = right - px(MARGIN);
     label(&server.project, true, SS_ENDELLIPSIS, [px(MARGIN), y + px(9), text, px(21)]);
-    label(&info_text(server), false, SS_ENDELLIPSIS, [px(MARGIN), y + px(31), text, px(18)]);
+    label(&server.summary(), false, SS_ENDELLIPSIS, [px(MARGIN), y + px(31), text, px(18)]);
     for (rect, text, action) in controls.into_iter().rev() {
         match action {
             Some(action) => button(&text, action, rect),
@@ -665,6 +667,15 @@ fn perform(action: Action) {
         }
         Action::Folder(server) => background(move || actions::open(server.dir.as_os_str())),
         Action::Stop(server) => stop(server),
+        Action::ShowOwner(server) => {
+            if let Some(owner) = Owner::of(server.stop.pid) {
+                owner.show();
+            }
+        }
+        Action::Restart(server) => {
+            with(|s| s.stopped.borrow_mut().retain(|other| *other != server));
+            background(move || server.start());
+        }
         Action::StopAll => {
             // La liste est figée avant la question : on n'arrête que ce qui a été montré.
             let servers = with(|s| s.servers.borrow().clone());
@@ -697,7 +708,16 @@ fn stop(server: Server) {
             with(|s| s.stopping.borrow_mut().remove(&pid));
             refresh();
             draw();
-            if let Err(message) = result {
+            let message = match result {
+                Ok(stopped) => {
+                    if let Some(stopped) = stopped {
+                        with(|s| stopped.remember(&mut s.stopped.borrow_mut()));
+                    }
+                    None
+                }
+                Err(message) => Some(message),
+            };
+            if let Some(message) = message {
                 let title = match lang::french() {
                     true => format!("« {} » n'a pas pu être arrêté", server.project),
                     false => format!("“{}” could not be stopped", server.project),
@@ -764,8 +784,7 @@ fn show_menu(x: i32, y: i32) {
     refresh();
     let (servers, stopping) = with(|s| (s.servers.borrow().clone(), s.stopping.borrow().clone()));
     let mut actions: Vec<Action> = Vec::new();
-    // SAFETY: détruire le menu détruit ses sous-menus. Le premier plan puis
-    // WM_NULL sont demandés par Windows pour que le menu se ferme au clic ailleurs.
+    // SAFETY: textes terminés par un zéro, copiés par Windows ; `track` détruit le menu.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(lang::count(servers.len())).as_ptr());
@@ -779,6 +798,14 @@ fn show_menu(x: i32, y: i32) {
                 let submenu = server_menu(server, &mut actions);
                 AppendMenuW(menu, MF_POPUP, submenu as usize, wide(title).as_ptr());
             }
+        }
+        let stopped = with(|s| s.stopped.borrow().clone());
+        if !stopped.is_empty() {
+            separator(menu);
+        }
+        for server in stopped {
+            let title = format!("{} {}", t("Relancer", "Restart"), server.name);
+            add(menu, &title, Action::Restart(server), &mut actions);
         }
         separator(menu);
         add(menu, t("Afficher la fenêtre", "Show window"), Action::Show, &mut actions);
@@ -795,21 +822,57 @@ fn show_menu(x: i32, y: i32) {
         add(menu, t("Site et mises à jour", "Website and updates"), Action::Website, &mut actions);
         add(menu, t("Quitter Vigie", "Quit Vigie"), Action::Quit, &mut actions);
 
+        track(menu, x, y)
+    };
+    choose(chosen, actions);
+}
+
+/// Affiche un menu et renvoie le numéro choisi, ou 0. Le premier plan puis
+/// WM_NULL sont demandés par Windows pour qu'il se ferme au clic ailleurs.
+unsafe fn track(menu: HMENU, x: i32, y: i32) -> usize {
+    unsafe {
         SetForegroundWindow(hwnd());
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd(), null());
         PostMessageW(hwnd(), WM_NULL, 0, 0);
+        // Détruire le menu détruit aussi ses sous-menus.
         DestroyMenu(menu);
         chosen as usize
+    }
+}
+
+fn choose(chosen: usize, mut actions: Vec<Action>) {
+    if (1..=actions.len()).contains(&chosen) {
+        perform(actions.swap_remove(chosen - 1));
+    }
+}
+
+/// Clic droit sur une ligne : les mêmes actions que dans la zone de notification.
+fn show_row_menu(mut x: i32, mut y: i32) {
+    // SAFETY: simples conversions de coordonnées dans cette fenêtre.
+    let row = unsafe {
+        // Au clavier (Maj+F10), Windows ne donne pas de position : on prend le bouton actif.
+        if (x, y) == (-1, -1) {
+            let mut rect: RECT = zeroed();
+            GetWindowRect(GetFocus(), &mut rect);
+            (x, y) = (rect.left, rect.bottom - 1);
+        }
+        let mut point = POINT { x, y };
+        ScreenToClient(hwnd(), &mut point);
+        (point.y + with(|s| s.scroll.get())).div_euclid(px(ROW))
     };
-    if let Some(action) = chosen.checked_sub(1).and_then(|i| actions.get(i)) {
-        perform(action.clone());
+    let server = with(|s| s.servers.borrow().get(usize::try_from(row).ok()?).cloned());
+    if let Some(server) = server.filter(|s| !with(|state| state.stopping.borrow().contains(&s.main.pid))) {
+        let mut actions = Vec::new();
+        // SAFETY: le menu est détruit par `track`.
+        let chosen = unsafe { track(server_menu(&server, &mut actions), x, y) };
+        choose(chosen, actions);
     }
 }
 
 unsafe fn server_menu(server: &Server, actions: &mut Vec<Action>) -> HMENU {
     unsafe {
         let menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(escape(&info_text(server))).as_ptr());
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(escape(&server.summary())).as_ptr());
         let on = |port: &Port| (server.clone(), port.clone());
         if server.web {
             for port in &server.ports {
@@ -824,6 +887,10 @@ unsafe fn server_menu(server: &Server, actions: &mut Vec<Action>) -> HMENU {
             add(menu, &title, Action::Copy(s, p), actions);
         }
         add(menu, t("Ouvrir le dossier", "Open folder"), Action::Folder(server.clone()), actions);
+        if let Some(owner) = Owner::of(server.stop.pid) {
+            let title = format!("{} {}", t("Afficher", "Show"), owner.name);
+            add(menu, &title, Action::ShowOwner(server.clone()), actions);
+        }
         separator(menu);
         add(menu, t("Arrêter", "Stop"), Action::Stop(server.clone()), actions);
         menu

@@ -219,6 +219,73 @@ pub fn end(pid: Pid, force: bool) {
     unsafe { libc::kill(pid, if force { libc::SIGKILL } else { libc::SIGTERM }) };
 }
 
+/// Mémoire propre au processus, en octets, comme dans le Moniteur d'activité.
+pub fn memory(pid: Pid) -> u64 {
+    // SAFETY: `rusage_info_v0` est la structure que remplit cette version de l'appel.
+    unsafe {
+        let mut info: libc::rusage_info_v0 = zeroed();
+        let ptr = (&raw mut info).cast();
+        if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, ptr) == 0 { info.ri_phys_footprint } else { 0 }
+    }
+}
+
+/// Application depuis laquelle un serveur a été lancé : Terminal, éditeur…
+pub struct Owner {
+    pub name: String,
+    app: PathBuf,
+}
+
+impl Owner {
+    /// macOS sait quelle application répond d'un processus. Sa fonction n'est
+    /// pas documentée : si elle disparaît, l'élément de menu disparaît aussi.
+    pub fn of(pid: Pid) -> Option<Owner> {
+        // SAFETY: la signature est celle de libsystem ; le pointeur est vérifié.
+        let responsible = unsafe {
+            let name = c"responsibility_get_pid_responsible_for_pid";
+            let f = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+            if f.is_null() {
+                return None;
+            }
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(pid_t) -> pid_t>(f)(pid)
+        };
+        if responsible <= 0 || responsible == own_pid() {
+            return None;
+        }
+        // L'application elle-même, pas un de ses programmes internes.
+        let exe = exe_path(responsible)?;
+        let app = exe.ancestors().filter(|p| p.extension().is_some_and(|e| e == "app")).last()?;
+        Some(Owner { name: app.file_stem()?.to_string_lossy().into_owned(), app: app.to_owned() })
+    }
+
+    pub fn show(&self) -> bool {
+        open(self.app.as_os_str())
+    }
+}
+
+/// Lance une commande dans le terminal par défaut. Un fichier `.command` évite
+/// de demander le droit de piloter le Terminal ; il s'efface en démarrant.
+pub fn run_in_terminal(dir: &Path, command: &[String]) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let unique = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+    let file = std::env::temp_dir().join(format!("vigie-{unique}.command"));
+    let script = terminal_script(dir, command);
+    let mut options = std::fs::OpenOptions::new();
+    let written = options
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&file)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, script.as_bytes()));
+    written.is_ok() && open(file.as_os_str())
+}
+
+fn terminal_script(dir: &Path, command: &[String]) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let command: Vec<String> = command.iter().map(|a| quote(a)).collect();
+    let dir = quote(&dir.to_string_lossy());
+    format!("#!/bin/sh\nrm -f -- \"$0\"\ncd -- {dir} || exit 1\nexec {}\n", command.join(" "))
+}
+
 pub fn open(target: &OsStr) -> bool {
     std::process::Command::new("/usr/bin/open").arg(target).status().is_ok_and(|s| s.success())
 }
@@ -268,6 +335,24 @@ mod tests {
         assert_eq!(cwd(pid), std::env::current_dir().ok());
         assert_eq!(args(pid), std::env::args().collect::<Vec<_>>());
         assert_eq!(proc_info(pid).unwrap().ppid, unsafe { libc::getppid() });
+    }
+
+    #[test]
+    fn relance_sans_deformer_la_commande() {
+        let dir = std::env::temp_dir().join(format!("vigie l'essai {}", own_pid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let command = ["/bin/echo", "a b", "$HOME", "l'été", "; ls"].map(str::to_owned);
+        let file = dir.join("essai.command");
+        std::fs::write(&file, terminal_script(&dir, &command)).unwrap();
+        let out = std::process::Command::new("/bin/sh").arg(&file).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "a b $HOME l'été ; ls\n");
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mesure_sa_memoire() {
+        assert!((1..500).contains(&(memory(own_pid()) / 1_000_000)));
     }
 
     #[test]

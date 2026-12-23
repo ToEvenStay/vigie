@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LocalFree, STILL_ACTIVE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, LocalFree, STILL_ACTIVE};
 use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
@@ -18,14 +18,19 @@ use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::Security::{EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
+use windows_sys::Win32::System::ProcessStatus::{
+    K32EnumProcesses, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ, QueryFullProcessImageNameW,
-    TerminateProcess,
+    CREATE_NEW_CONSOLE, GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+    OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
+    QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows_sys::Win32::UI::Shell::{CommandLineToArgvW, ShellExecuteW};
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
+    SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+};
 
 /// Les identifiants Windows tiennent sur 31 bits.
 pub type Pid = i32;
@@ -316,6 +321,112 @@ pub fn end(pid: Pid, _force: bool) {
     }
 }
 
+/// Mémoire propre au processus, en octets. La mémoire réservée mais jamais
+/// utilisée, et celle partagée avec d'autres, gonfleraient chacune un des deux chiffres.
+pub fn memory(pid: Pid) -> u64 {
+    let Some(process) = Handle::query(pid) else {
+        return 0;
+    };
+    let mut info = PROCESS_MEMORY_COUNTERS_EX::default();
+    info.cb = size_of_val(&info) as u32;
+    // SAFETY: la taille annoncée est celle de la version étendue de la structure.
+    let ok = unsafe { K32GetProcessMemoryInfo(process.0, (&raw mut info).cast(), info.cb) };
+    if ok != 0 { info.PrivateUsage.min(info.WorkingSetSize) as u64 } else { 0 }
+}
+
+/// Application depuis laquelle un serveur a été lancé : terminal, éditeur…
+pub struct Owner {
+    pub name: String,
+    window: usize,
+}
+
+impl Owner {
+    /// Le premier ancêtre qui possède une fenêtre visible.
+    pub fn of(pid: Pid) -> Option<Owner> {
+        let windows = visible_windows();
+        let mut current = proc_info(pid)?;
+        for _ in 0..32 {
+            let parent = proc_info(current.ppid)?;
+            // Un numéro réutilisé par un processus plus récent n'est pas un parent.
+            if parent.started_us > current.started_us {
+                return None;
+            }
+            current = parent;
+            let name = exe_path(current.pid)?.file_stem()?.to_string_lossy().into_owned();
+            if name.eq_ignore_ascii_case("explorer") {
+                return None;
+            }
+            if let Some(&(_, window)) = windows.iter().find(|(pid, _)| *pid == current.pid) {
+                let name = match name.to_lowercase().as_str() {
+                    "windowsterminal" => "Terminal".into(),
+                    "code" => "VS Code".into(),
+                    "powershell" | "pwsh" => "PowerShell".into(),
+                    _ => name,
+                };
+                return Some(Owner { name, window });
+            }
+        }
+        None
+    }
+
+    pub fn show(&self) -> bool {
+        let window = self.window as HWND;
+        // SAFETY: une fenêtre fermée entre-temps fait seulement échouer l'appel.
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            SetForegroundWindow(window) != 0
+        }
+    }
+}
+
+/// Fenêtres visibles et processus qui les possèdent, de la plus proche à la plus lointaine.
+fn visible_windows() -> Vec<(Pid, usize)> {
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> i32 {
+        // SAFETY: `list` est le vecteur passé à EnumWindows, qui attend la fin.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, &mut pid);
+            if IsWindowVisible(window) != 0 && GetWindowTextLengthW(window) > 0 {
+                (*(list as *mut Vec<(Pid, usize)>)).push((pid as Pid, window as usize));
+            }
+        }
+        1
+    }
+    let mut list = Vec::new();
+    // SAFETY: `add` ne garde pas le pointeur après l'appel.
+    unsafe { EnumWindows(Some(add), (&raw mut list) as LPARAM) };
+    list
+}
+
+/// Lance une commande dans une nouvelle console, qui reste ouverte à la fin
+/// pour laisser lire une éventuelle erreur.
+pub fn run_in_terminal(dir: &Path, command: &[String]) -> bool {
+    use std::os::windows::process::CommandExt;
+    let shell = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
+    std::process::Command::new(shell)
+        .raw_arg(format!("/s /k \"{}\"", command_line(command)))
+        .current_dir(dir)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .is_ok()
+}
+
+/// Les guillemets protègent aussi `&` et `|`, que cmd interpréterait.
+fn command_line(command: &[String]) -> String {
+    let safe = |c: char| c.is_alphanumeric() || "\\/:.-_=@+,".contains(c);
+    let quote = |a: &String| {
+        if !a.is_empty() && a.chars().all(safe) {
+            return a.clone();
+        }
+        // Une barre finale annulerait le guillemet fermant.
+        let slashes = a.len() - a.trim_end_matches('\\').len();
+        format!("\"{}{}\"", a.replace('"', "\\\""), "\\".repeat(slashes))
+    };
+    command.iter().map(quote).collect::<Vec<_>>().join(" ")
+}
+
 /// Texte UTF-16 terminé par un zéro, pour les fonctions Windows.
 pub fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
@@ -403,6 +514,17 @@ mod tests {
             let a = l.local_addr().unwrap();
             assert!(found.contains(&Listener { port: a.port(), addr: a.ip() }), "{a} dans {found:?}");
         }
+    }
+
+    #[test]
+    fn relance_sans_deformer_la_commande() {
+        let command = [r"C:\Program Files\nodejs\node.exe", "a&b", "--port=3", r"c d\"].map(str::to_owned);
+        assert_eq!(command_line(&command), r#""C:\Program Files\nodejs\node.exe" "a&b" --port=3 "c d\\""#);
+    }
+
+    #[test]
+    fn mesure_sa_memoire() {
+        assert!((1..500).contains(&(memory(own_pid()) / 1_000_000)));
     }
 
     #[test]

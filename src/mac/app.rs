@@ -1,8 +1,9 @@
 //! Interface : icône de barre de menus et fenêtre, dans un seul processus.
 
-use crate::actions;
+use crate::actions::{self, Stopped};
 use crate::lang::{self, t};
 use crate::scan::{self, Port, Server, now_secs};
+use crate::sys::Owner;
 use crate::{login, menu, window};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -11,9 +12,9 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationActivationPolicy,
     NSApplicationDelegate, NSCellImagePosition, NSControlTextEditingDelegate, NSImage, NSMenu,
-    NSMenuDelegate, NSPasteboard, NSPasteboardTypeString, NSStatusBar, NSStatusItem, NSTableColumn,
-    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSVariableStatusItemLength, NSView,
-    NSWindowDelegate,
+    NSMenuDelegate, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSStatusBar, NSStatusItem,
+    NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSVariableStatusItemLength,
+    NSView, NSWindowDelegate,
 };
 use objc2_foundation::{NSInteger, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, ns_string};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -36,6 +37,7 @@ thread_local! {
 pub struct State {
     servers: RefCell<Vec<Server>>,
     stopping: RefCell<HashSet<i32>>,
+    stopped: RefCell<Vec<Stopped>>,
     status_item: OnceCell<Retained<NSStatusItem>>,
     window: OnceCell<window::Window>,
     timer: RefCell<Option<Retained<NSTimer>>>,
@@ -71,7 +73,8 @@ define_class!(
         fn menu_needs_update(&self, menu: &NSMenu) {
             self.refresh();
             let state = self.ivars();
-            menu::fill(menu, self, &state.servers.borrow(), &state.stopping.borrow());
+            let (servers, stopping) = (state.servers.borrow(), state.stopping.borrow());
+            menu::fill(menu, self, &servers, &stopping, &state.stopped.borrow());
         }
     }
 
@@ -148,6 +151,23 @@ define_class!(
         fn open_folder(&self, sender: &AnyObject) {
             if let Some((server, _)) = self.target(sender) {
                 background(move || actions::open(server.dir.as_os_str()));
+            }
+        }
+
+        #[unsafe(method(showOwner:))]
+        fn show_owner(&self, sender: &AnyObject) {
+            if let Some(owner) = self.target(sender).and_then(|(s, _)| Owner::of(s.stop.pid)) {
+                std::thread::spawn(move || owner.show());
+            }
+        }
+
+        #[unsafe(method(restart:))]
+        fn restart(&self, sender: &NSMenuItem) {
+            let mut stopped = self.ivars().stopped.borrow_mut();
+            let index = sender.tag() as usize;
+            if index < stopped.len() {
+                let server = stopped.remove(index);
+                background(move || server.start());
             }
         }
 
@@ -256,7 +276,8 @@ impl Delegate {
     /// Rescanne et ne redessine que si quelque chose a changé.
     fn refresh(&self) {
         let state = self.ivars();
-        let servers = scan::scan();
+        let mut servers = scan::scan();
+        scan::steady_memory(&state.servers.borrow(), &mut servers);
         state.stopping.borrow_mut().retain(|pid| servers.iter().any(|s| s.main.pid == *pid));
         let changed = *state.servers.borrow() != servers;
         if changed {
@@ -306,7 +327,16 @@ impl Delegate {
                 app.ivars().stopping.borrow_mut().remove(&pid);
                 app.refresh();
                 app.draw();
-                if let Err(message) = result {
+                let message = match result {
+                    Ok(stopped) => {
+                        if let Some(stopped) = stopped {
+                            stopped.remember(&mut app.ivars().stopped.borrow_mut());
+                        }
+                        None
+                    }
+                    Err(message) => Some(message),
+                };
+                if let Some(message) = message {
                     let title = match lang::french() {
                         true => format!("« {} » n'a pas pu être arrêté", server.project),
                         false => format!("“{}” could not be stopped", server.project),

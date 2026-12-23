@@ -2,6 +2,7 @@
 
 use crate::app::{Delegate, tag};
 use crate::lang::{self, t};
+use crate::menu;
 use crate::scan::Server;
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
@@ -104,7 +105,7 @@ fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
 pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSView> {
     let mtm = delegate.mtm();
     let name = label(&server.project, 13.0, true, mtm);
-    let info = label(&format!("{} · {}", server.details(), server.uptime()), 11.0, false, mtm);
+    let info = label(&server.summary(), 11.0, false, mtm);
     let text = stack(&[&name, &info], NSUserInterfaceLayoutOrientation::Vertical, 2.0, mtm);
     text.setAlignment(NSLayoutAttribute::Leading);
     text.setToolTip(Some(&NSString::from_str(&server.dir.to_string_lossy())));
@@ -121,6 +122,12 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
     row.setSpacing(8.0);
     row.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 4.0 });
     row.addView_inGravity(&text, NSStackViewGravity::Leading);
+
+    // Clic droit : les mêmes actions que dans la barre de menus.
+    if !stopping {
+        // SAFETY: les éléments du menu visent `delegate`, qui vit autant que l'app.
+        unsafe { row.setMenu(Some(&menu::server_menu(delegate, server))) };
+    }
 
     let add = |view: &NSView| row.addView_inGravity(view, NSStackViewGravity::Trailing);
     if stopping {

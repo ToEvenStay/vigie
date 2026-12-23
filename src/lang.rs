@@ -23,6 +23,16 @@ pub fn count(n: usize) -> String {
     }
 }
 
+/// Mémoire en Mo, arrondie à la dizaine : le détail n'aide pas à choisir.
+pub fn memory(mb: u64) -> String {
+    let (mega, giga, comma) = if french() { ("Mo", "Go", ",") } else { ("MB", "GB", ".") };
+    match mb {
+        0..100 => format!("{mb} {mega}"),
+        100..1000 => format!("{} {mega}", mb / 10 * 10),
+        _ => format!("{}{comma}{} {giga}", mb / 1000, mb % 1000 / 100),
+    }
+}
+
 pub fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
     match (french(), d, h, m) {

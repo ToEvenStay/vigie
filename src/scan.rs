@@ -152,6 +152,8 @@ pub struct Server {
     /// Le port principal vient en premier.
     pub ports: Vec<Port>,
     pub web: bool,
+    /// Mémoire du serveur, de son lanceur et de leurs enfants, en Mo.
+    pub memory: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +174,11 @@ impl Server {
     pub fn details(&self) -> String {
         let parts = [Some(&self.kind), self.branch.as_ref(), self.subdir.as_ref()];
         parts.into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// `Vite · main · 180 Mo · depuis 2 h 14`
+    pub fn summary(&self) -> String {
+        format!("{} · {} · {}", self.details(), lang::memory(self.memory), self.uptime())
     }
 
     pub fn uptime(&self) -> String {
@@ -215,9 +222,14 @@ pub fn scan() -> Vec<Server> {
             let listeners = members.iter().flat_map(|m| candidates[m].listeners.iter().copied());
             let project = Project::find(&c.cwd, &home);
             let database = database(&c.exe);
+            let stop = stop_root(c, &procs, &groups, &home);
+            let tree = procs
+                .keys()
+                .filter(|&&pid| pid == stop.pid || ancestors(pid, &procs).any(|p| p.pid == stop.pid));
             Server {
                 main: c.proc,
-                stop: stop_root(c, &procs, &groups, &home),
+                stop,
+                memory: tree.map(|&pid| sys::memory(pid)).sum::<u64>() / (1024 * 1024),
                 kind: database.map_or_else(|| framework(&c.exe, &c.args), str::to_owned),
                 web: database.is_none(),
                 ports: pick_ports(listeners.collect(), &c.args),
@@ -232,6 +244,18 @@ pub fn scan() -> Vec<Server> {
     disambiguate_hosts(&mut servers, &candidates, &groups);
     servers.sort_by_cached_key(|s| (s.project.to_lowercase(), s.ports[0].number, s.main.pid));
     servers
+}
+
+/// Garde la mémoire déjà affichée tant qu'elle n'a pas nettement changé : la
+/// liste ne bouge pas à chaque scan pour quelques mégaoctets.
+pub fn steady_memory(old: &[Server], new: &mut [Server]) {
+    for server in new {
+        if let Some(before) = old.iter().find(|s| s.main == server.main)
+            && before.memory.abs_diff(server.memory) <= (before.memory / 10).max(10)
+        {
+            server.memory = before.memory;
+        }
+    }
 }
 
 fn candidate(proc: Proc, listeners: Vec<Listener>, home: &Path) -> Option<Candidate> {

@@ -185,8 +185,8 @@ code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0
 .install h2, .more h2 { font-size: clamp(2.25rem, 4.5vw, 3.5rem); }
 .install > .wrap > p { margin-top: 1rem; max-width: 42rem; text-wrap: pretty; }
 .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem clamp(2rem, 6vw, 5rem); margin-top: 3rem; }
-.ways h3 { font-size: 1.5rem; letter-spacing: -0.02em; margin-bottom: 1rem; }
-.ways ol { padding-left: 1.4rem; }
+.ways h3 { font-size: 1.75rem; letter-spacing: -0.02em; margin-bottom: 0.5rem; }
+.ways ol { padding-left: 1.4rem; margin-block: 1.75rem; }
 .ways li + li { margin-top: 0.6rem; }
 .ways li::marker { font-weight: 800; }
 .install .button { background: var(--ink); color: #fff; margin-top: 1.5rem; }

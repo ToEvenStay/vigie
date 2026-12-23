@@ -1,9 +1,11 @@
 //! Menu de l'icône de barre de menus, et menu principal de l'application.
 
+use crate::actions::Stopped;
 use crate::app::{Delegate, tag};
 use crate::lang::{self, t};
 use crate::login;
 use crate::scan::Server;
+use crate::sys::Owner;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
@@ -11,7 +13,13 @@ use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMen
 use objc2_foundation::NSString;
 use std::collections::HashSet;
 
-pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &HashSet<i32>) {
+pub fn fill(
+    menu: &NSMenu,
+    target: &Delegate,
+    servers: &[Server],
+    stopping: &HashSet<i32>,
+    stopped: &[Stopped],
+) {
     let mtm = target.mtm();
     menu.removeAllItems();
     let header = NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(&lang::count(servers.len())), mtm);
@@ -21,15 +29,23 @@ pub fn fill(menu: &NSMenu, target: &Delegate, servers: &[Server], stopping: &Has
         let stopping = stopping.contains(&server.main.pid);
         let ports: Vec<String> = server.ports.iter().map(|p| format!(":{}", p.number)).collect();
         let entry = item(&format!("{}  {}", server.project, ports.join(" ")), None, "", mtm);
-        let subtitle = if stopping {
-            t("Arrêt en cours…", "Stopping…").into()
-        } else {
-            format!("{} · {}", server.details(), server.uptime())
-        };
+        let subtitle =
+            if stopping { t("Arrêt en cours…", "Stopping…").into() } else { server.summary() };
         entry.setSubtitle(Some(&NSString::from_str(&subtitle)));
         entry.setEnabled(!stopping);
         entry.setSubmenu(Some(&server_menu(target, server)));
         menu.addItem(&entry);
+    }
+
+    if !stopped.is_empty() {
+        let title = NSString::from_str(t("Arrêtés récemment", "Recently stopped"));
+        menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&title, mtm));
+        for (i, server) in stopped.iter().enumerate() {
+            let title = format!("{} {}", t("Relancer", "Restart"), server.name);
+            let item = action(target, &title, sel!(restart:), "");
+            item.setTag(i as isize);
+            menu.addItem(&item);
+        }
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -55,7 +71,7 @@ fn website_item(target: &Delegate) -> Retained<NSMenuItem> {
     action(target, title, sel!(openWebsite:), "")
 }
 
-fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
+pub fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
     let mtm = target.mtm();
     let menu = NSMenu::new(mtm);
     let add = |title: &str, selector: Sel, port: u16| {
@@ -76,6 +92,9 @@ fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
         );
     }
     add(t("Ouvrir le dossier", "Open folder"), sel!(openFolder:), 0);
+    if let Some(owner) = Owner::of(server.stop.pid) {
+        add(&format!("{} {}", t("Afficher", "Show"), owner.name), sel!(showOwner:), 0);
+    }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(t("Arrêter", "Stop"), sel!(stopServer:), 0);
     menu

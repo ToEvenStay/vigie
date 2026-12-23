@@ -33,7 +33,7 @@ function Capture($name) {
     $image.Save("$captures\$name.png")
 }
 function Listening($port) { [bool](Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Ignore) }
-function Window { [Win.Api]::FindWindowW('VigieWindow', $null) }
+function Window { [Win.Api]::FindWindowW('VigieWindow', [NullString]::Value) }
 function Buttons {
     $root = [Windows.Automation.AutomationElement]::FromHandle((Window))
     $type = [Windows.Automation.AutomationElement]::ControlTypeProperty
@@ -75,6 +75,7 @@ Write-Host $list
 Check 'npm run dev reconnu, avec sa branche' ($list -match 'boutique\s+localhost:3100\s+Node\.js · essai')
 Check 'python -m http.server reconnu' ($list -match 'docs & notes\s+localhost:8123\s+Python HTTP')
 Check 'serveur relancé par un script reconnu' ($list -match 'api\s+localhost:3200\s+Node\.js')
+Check 'mémoire affichée' ($list -match 'boutique.* · [1-9]\d* MB · ')
 Check 'rien d''autre n''est listé' ($list -match '(?m)^3 servers running')
 
 $time = Measure-Command { List | Out-Null }
@@ -97,18 +98,44 @@ Capture '2-menu'
 [Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep -Milliseconds 300
 
+# Clic droit sur la deuxième ligne.
+$point = [IntPtr]((150 -shl 16) -bor 200)
+[void][Win.Api]::PostMessageW((Window), 0x7B, (Window), $point)
+Start-Sleep -Milliseconds 900
+Capture '2b-menu-ligne'
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep -Milliseconds 300
+
 # L'ordre est alphabétique : api, boutique, docs.
-$stops = Buttons | Where-Object { $_.Current.Name -eq 'Stop' }
-$stops[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+function Stop-Row($index) {
+    $stops = @(Buttons | Where-Object { $_.Current.Name -eq 'Stop' })
+    $stops[$index].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Npm { Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -match 'npm-cli' }
+
+Stop-Row 1
+Check 'arrêter npm run dev' (Wait-For 10 { -not (Listening 3100) })
+Check 'npm est arrêté aussi' (Wait-For 5 { -not (Npm) })
+Check 'les autres restent' ((Listening 3200) -and (Listening 8123))
+Start-Sleep 1
+
+Open-Menu
+Capture '2c-menu-relancer'
+[Windows.Forms.SendKeys]::SendWait('r')
+Check 'relancer npm run dev' (Wait-For 30 { Listening 3100 })
+Start-Sleep 4
+Capture '2d-relance'
+Check 'relancé avec la même commande' ([bool](Npm))
+Check 'de nouveau dans la liste' ((List) -match 'boutique\s+localhost:3100')
+
+Stop-Row 0
 Check 'arrêter le serveur relancé par un script' (Wait-For 10 { -not (Listening 3200) })
 Start-Sleep 2
 Check 'il ne revient pas' (-not (Listening 3200))
-Check 'les autres restent' ((Listening 3100) -and (Listening 8123))
-$stops = Buttons | Where-Object { $_.Current.Name -eq 'Stop' }
-$stops[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-Check 'arrêter npm run dev' (Wait-For 10 { -not (Listening 3100) })
-Check 'npm est arrêté aussi' (Wait-For 5 { -not (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -match 'npm-cli') })
+Stop-Row 0
+Check 'arrêter le serveur relancé par Vigie' (Wait-For 10 { -not (Listening 3100) })
 Check 'python reste' (Listening 8123)
+Start-Sleep 1
 
 $copy = Buttons | Where-Object { $_.Current.Name -eq 'Copy' }
 $copy.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

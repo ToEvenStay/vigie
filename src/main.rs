@@ -45,7 +45,7 @@ fn list() {
     let servers = scan::scan();
     for s in &servers {
         let ports: Vec<String> = s.ports.iter().map(scan::Port::address).collect();
-        println!("{:<20} {:<32} {} · {}", s.project, ports.join(", "), s.details(), s.uptime());
+        println!("{:<20} {:<32} {}", s.project, ports.join(", "), s.summary());
     }
     println!("{}", lang::count(servers.len()));
 }
