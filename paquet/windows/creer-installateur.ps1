@@ -11,5 +11,5 @@ cargo build --release --locked
 
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp paquet\windows\installateur.iss
 $hash = (Get-FileHash dist\Vigie-Setup.exe -Algorithm SHA256).Hash.ToLower()
-Set-Content dist\Vigie-Setup.exe.sha256 "$hash  Vigie-Setup.exe" -NoNewline:$false
+Set-Content dist\Vigie-Setup.exe.sha256 "$hash  Vigie-Setup.exe`n" -NoNewline
 Get-Item target\release\vigie.exe, dist\Vigie-Setup.exe | Format-Table Name, Length
