@@ -21,7 +21,8 @@ use objc2_foundation::{NSArray, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString,
 const ROW_HEIGHT: f64 = 56.0;
 
 struct List {
-    view: Retained<NSScrollView>,
+    view: Retained<NSView>,
+    scroll: Retained<NSScrollView>,
     table: Retained<NSTableView>,
     empty: Retained<NSStackView>,
 }
@@ -39,7 +40,6 @@ impl List {
         table.setHeaderView(None);
         table.setRowHeight(ROW_HEIGHT);
         table.setStyle(NSTableViewStyle::Inset);
-        table.setUsesAlternatingRowBackgroundColors(true);
         table.setAccessibilityLabel(Some(&NSString::from_str(t("Serveurs de développement", "Dev servers"))));
         // SAFETY: le délégué vit autant que l'application.
         unsafe {
@@ -52,11 +52,23 @@ impl List {
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&table));
 
+        // Le message vide est à côté de la liste : NSScrollView place lui-même ses
+        // sous-vues, sans tenir compte des contraintes.
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
         let empty = empty_state(mtm);
-        scroll.addSubview(&empty);
-        empty.centerXAnchor().constraintEqualToAnchor(&scroll.centerXAnchor()).setActive(true);
-        empty.centerYAnchor().constraintEqualToAnchor(&scroll.centerYAnchor()).setActive(true);
-        List { view: scroll, table, empty }
+        scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
+        view.addSubview(&scroll);
+        view.addSubview(&empty);
+        let constraints = [
+            scroll.topAnchor().constraintEqualToAnchor(&view.topAnchor()),
+            scroll.bottomAnchor().constraintEqualToAnchor(&view.bottomAnchor()),
+            scroll.leadingAnchor().constraintEqualToAnchor(&view.leadingAnchor()),
+            scroll.trailingAnchor().constraintEqualToAnchor(&view.trailingAnchor()),
+            empty.centerXAnchor().constraintEqualToAnchor(&view.centerXAnchor()),
+            empty.centerYAnchor().constraintEqualToAnchor(&view.centerYAnchor()),
+        ];
+        constraints.iter().for_each(|c| c.setActive(true));
+        List { view, scroll, table, empty }
     }
 
     fn reload(&self, rows: usize) {
@@ -127,7 +139,10 @@ impl Window {
     }
 
     pub fn reload(&self, servers: usize, rows: usize) {
-        self.window.setSubtitle(&NSString::from_str(&lang::count(servers)));
+        // Sans aucune ligne, le message au centre le dit déjà.
+        let count = if rows == 0 { String::new() } else { lang::count(servers) };
+        self.window.setSubtitle(&NSString::from_str(&count));
+        self.list.table.setUsesAlternatingRowBackgroundColors(rows > 0);
         self.list.reload(rows);
     }
 }
@@ -154,7 +169,7 @@ impl Panel {
         let mtm = delegate.mtm();
         let list = List::new(delegate, NSSize::new(Self::WIDTH, Self::MAX_LIST));
         list.view.setTranslatesAutoresizingMaskIntoConstraints(false);
-        list.view.setDrawsBackground(false);
+        list.scroll.setDrawsBackground(false);
 
         let title = label("", 13.0, true, mtm);
         let open =
@@ -211,7 +226,8 @@ impl Panel {
     }
 
     pub fn reload(&self, servers: usize, rows: usize) {
-        self.title.setStringValue(&NSString::from_str(&lang::count(servers)));
+        let title = if rows == 0 { "Vigie".into() } else { lang::count(servers) };
+        self.title.setStringValue(&NSString::from_str(&title));
         self.list.reload(rows);
         self.height.setConstant(self.list.height(rows).min(Self::MAX_LIST));
     }

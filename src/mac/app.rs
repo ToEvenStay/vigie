@@ -321,7 +321,10 @@ impl Delegate {
         let panel = self.ivars().panel.get_or_init(|| window::Panel::new(self));
         self.refresh();
         self.draw();
-        NSApplication::sharedApplication(mtm).activate();
+        let app = NSApplication::sharedApplication(mtm);
+        app.activate();
+        // Sinon il reste clair en mode sombre.
+        panel.popover.setAppearance(Some(&app.effectiveAppearance()));
         panel.popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
         self.schedule(REFRESH_VISIBLE);
     }
