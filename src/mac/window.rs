@@ -1,7 +1,7 @@
 //! La liste, un serveur par ligne, dans la fenêtre et dans le panneau de l'icône.
 
-use crate::actions::Stopped;
-use crate::app::{Delegate, tag};
+use crate::app::{Delegate, launch_tag, tag};
+use crate::board::{LaunchId, Row, State};
 use crate::lang::{self, t};
 use crate::menu;
 use crate::scan::Server;
@@ -123,13 +123,16 @@ impl Window {
         window.setFrameAutosaveName(ns_string!("Vigie"));
 
         // Sans icône dans le Dock, macOS masque le menu du haut : les options restent ici.
-        let options = options_button(delegate);
+        let step = BUTTON + 4.0;
         let bar = NSView::initWithFrame(
             NSView::alloc(mtm),
-            NSRect::new(NSPoint::ZERO, NSSize::new(BUTTON + 8.0, BUTTON)),
+            NSRect::new(NSPoint::ZERO, NSSize::new(2.0 * step + 4.0, BUTTON)),
         );
-        options.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(BUTTON, BUTTON)));
-        bar.addSubview(&options);
+        for (i, button) in [add_button(delegate), options_button(delegate)].iter().enumerate() {
+            let origin = NSPoint::new(i as f64 * step, 0.0);
+            button.setFrame(NSRect::new(origin, NSSize::new(BUTTON, BUTTON)));
+            bar.addSubview(button);
+        }
         let accessory = NSTitlebarAccessoryViewController::new(mtm);
         accessory.setView(&bar);
         accessory.setLayoutAttribute(NSLayoutAttribute::Trailing);
@@ -179,6 +182,7 @@ impl Panel {
         header.setSpacing(4.0);
         header.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 20.0, bottom: 0.0, right: 12.0 });
         header.addView_inGravity(&title, NSStackViewGravity::Leading);
+        header.addView_inGravity(&add_button(delegate), NSStackViewGravity::Trailing);
         header.addView_inGravity(&open, NSStackViewGravity::Trailing);
         header.addView_inGravity(&options_button(delegate), NSStackViewGravity::Trailing);
 
@@ -233,6 +237,10 @@ impl Panel {
     }
 }
 
+fn add_button(delegate: &Delegate) -> Retained<NSButton> {
+    icon_button(delegate, "plus", t("Ajouter un projet", "Add a project"), sel!(addProject:))
+}
+
 fn options_button(delegate: &Delegate) -> Retained<NSButton> {
     icon_button(delegate, "gearshape", t("Options", "Options"), sel!(showOptions:))
 }
@@ -250,7 +258,10 @@ fn icon_button(delegate: &Delegate, icon: &str, hint: &str, action: Sel) -> Reta
 fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
     let title = label(t("Aucun serveur de développement", "No dev servers running"), 15.0, true, mtm);
     let hint = label(
-        t("Lancez-en un : il apparaîtra ici tout seul.", "Start one and it will show up here."),
+        t(
+            "Lancez-en un : il apparaîtra ici. Ou ajoutez un projet avec le bouton +.",
+            "Start one and it will show up here. Or add a project with the + button.",
+        ),
         12.0,
         false,
         mtm,
@@ -260,13 +271,18 @@ fn empty_state(mtm: MainThreadMarker) -> Retained<NSStackView> {
     stack
 }
 
-pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSView> {
+/// Une ligne : l'étoile, le texte, puis les boutons à droite.
+pub fn row(delegate: &Delegate, content: &Row) -> Retained<NSView> {
     let mtm = delegate.mtm();
-    let name = label(&server.project, 13.0, true, mtm);
-    let info = label(&server.summary(), 11.0, false, mtm);
+    let (tag, dir) = match content {
+        Row::Server { server, .. } => (tag(server, 0), &server.dir),
+        Row::Launch { launch, id, .. } => (launch_tag(*id), &launch.dir),
+    };
+    let name = label(content.title(), 13.0, true, mtm);
+    let info = label(&content.info(), 11.0, false, mtm);
     let text = stack(&[&name, &info], NSUserInterfaceLayoutOrientation::Vertical, 2.0, mtm);
     text.setAlignment(NSLayoutAttribute::Leading);
-    text.setToolTip(Some(&NSString::from_str(&server.dir.to_string_lossy())));
+    text.setToolTip(Some(&NSString::from_str(&dir.to_string_lossy())));
     // Le texte se tronque avant les boutons quand la fenêtre rétrécit.
     for view in [&name, &info] {
         view.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -276,22 +292,46 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
         );
     }
 
+    let favorite = content.is_favorite();
+    let icon = if favorite { "star.fill" } else { "star" };
+    let star = icon_button(delegate, icon, &content.star_label(), sel!(toggleFavorite:));
+    star.setTag(tag);
+    // Avec un contour, macOS ignore la couleur demandée.
+    star.setBordered(false);
+    star.widthAnchor().constraintEqualToConstant(24.0).setActive(true);
+    star.heightAnchor().constraintEqualToConstant(BUTTON).setActive(true);
+    let color = if favorite { NSColor::systemYellowColor() } else { NSColor::tertiaryLabelColor() };
+    star.setContentTintColor(Some(&color));
+
     let row = NSStackView::new(mtm);
     row.setSpacing(8.0);
-    row.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 4.0 });
+    row.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 0.0, bottom: 0.0, right: 4.0 });
+    row.addView_inGravity(&star, NSStackViewGravity::Leading);
     row.addView_inGravity(&text, NSStackViewGravity::Leading);
+    // Clic droit : toutes les actions de la ligne.
+    let menu = match content {
+        Row::Server { stopping: true, .. } => None,
+        Row::Server { server, .. } => Some(menu::server_menu(delegate, server, favorite)),
+        Row::Launch { id, state, .. } => Some(menu::launch_menu(delegate, *id, *state)),
+    };
+    // SAFETY: les éléments du menu visent `delegate`, qui vit autant que l'app.
+    unsafe { row.setMenu(menu.as_deref()) };
 
-    // Clic droit : les mêmes actions que dans la barre de menus.
-    if !stopping {
-        // SAFETY: les éléments du menu visent `delegate`, qui vit autant que l'app.
-        unsafe { row.setMenu(Some(&menu::server_menu(delegate, server))) };
+    match content {
+        Row::Server { stopping: true, .. } => {
+            star.setEnabled(false);
+            let wait = label(t("Arrêt en cours…", "Stopping…"), 12.0, false, mtm);
+            row.addView_inGravity(&wait, NSStackViewGravity::Trailing);
+        }
+        Row::Server { server, .. } => server_buttons(delegate, server, &row),
+        Row::Launch { id, state, .. } => launch_buttons(delegate, content.title(), *id, *state, &row),
     }
+    Retained::into_super(row)
+}
 
+fn server_buttons(delegate: &Delegate, server: &Server, row: &NSStackView) {
+    let mtm = delegate.mtm();
     let add = |view: &NSView| row.addView_inGravity(view, NSStackViewGravity::Trailing);
-    if stopping {
-        add(&label(t("Arrêt en cours…", "Stopping…"), 12.0, false, mtm));
-        return Retained::into_super(row);
-    }
     for port in &server.ports {
         let address = port.address();
         if server.web {
@@ -311,37 +351,34 @@ pub fn row(delegate: &Delegate, server: &Server, stopping: bool) -> Retained<NSV
     copy.setToolTip(Some(&NSString::from_str(&hint)));
     add(&copy);
 
-    let stop = button(delegate, t("Arrêter", "Stop"), sel!(stopServer:), tag(server, 0));
+    let stop =
+        named_button(delegate, t("Arrêter", "Stop"), &server.project, sel!(stopServer:), tag(server, 0));
     stop.setHasDestructiveAction(true);
-    stop.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-        "{} {}",
-        t("Arrêter", "Stop"),
-        server.project
-    ))));
     add(&stop);
-    Retained::into_super(row)
 }
 
-/// Un serveur arrêté depuis Vigie, à relancer ou à retirer de la liste.
-pub fn stopped_row(delegate: &Delegate, server: &Stopped, index: usize) -> Retained<NSView> {
-    let mtm = delegate.mtm();
-    let name = label(&server.name, 13.0, false, mtm);
-    let info = label(t("Arrêté", "Stopped"), 11.0, false, mtm);
-    let text = stack(&[&name, &info], NSUserInterfaceLayoutOrientation::Vertical, 2.0, mtm);
-    text.setAlignment(NSLayoutAttribute::Leading);
-
-    let row = NSStackView::new(mtm);
-    row.setSpacing(8.0);
-    row.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 4.0 });
-    row.addView_inGravity(&text, NSStackViewGravity::Leading);
-    for (title, action) in
-        [(t("Retirer", "Remove"), sel!(forget:)), (t("Relancer", "Restart"), sel!(restart:))]
-    {
-        let button = button(delegate, title, action, index as isize);
-        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} {}", server.name))));
-        row.addView_inGravity(&button, NSStackViewGravity::Trailing);
+/// Un favori arrêté, ou un serveur arrêté depuis Vigie.
+fn launch_buttons(delegate: &Delegate, name: &str, id: LaunchId, state: State, row: &NSStackView) {
+    let add = |view: &NSView| row.addView_inGravity(view, NSStackViewGravity::Trailing);
+    let tag = launch_tag(id);
+    if state == State::Starting {
+        return add(&label(t("Démarrage…", "Starting…"), 12.0, false, delegate.mtm()));
     }
-    Retained::into_super(row)
+    let start = match id {
+        LaunchId::Favorite(_) => t("Lancer", "Start"),
+        LaunchId::Stopped(_) => t("Relancer", "Restart"),
+    };
+    if matches!(id, LaunchId::Stopped(_)) {
+        add(&named_button(delegate, t("Retirer", "Remove"), name, sel!(forget:), tag));
+    }
+    add(&named_button(delegate, start, name, sel!(startLaunch:), tag));
+}
+
+/// Un lecteur d'écran annonce aussi à quel projet se rapporte le bouton.
+fn named_button(delegate: &Delegate, title: &str, name: &str, action: Sel, tag: isize) -> Retained<NSButton> {
+    let button = button(delegate, title, action, tag);
+    button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} {name}"))));
+    button
 }
 
 fn button(delegate: &Delegate, title: &str, action: Sel, tag: isize) -> Retained<NSButton> {

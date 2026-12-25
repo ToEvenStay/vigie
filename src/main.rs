@@ -1,6 +1,6 @@
 //! Vigie : voir, ouvrir et arrêter les serveurs de développement en cours.
 //!
-//! `scan`, `actions` et `lang` sont communs. Le reste existe en deux versions,
+//! `scan`, `launch`, `board`, `actions` et `lang` sont communs. Le reste existe en deux versions,
 //! dans `mac/` et `windows/`, avec les mêmes fonctions.
 
 // Sans cela, Windows ouvrirait une console à côté de la fenêtre.
@@ -10,10 +10,12 @@ mod actions;
 #[cfg_attr(target_os = "macos", path = "mac/app.rs")]
 #[cfg_attr(windows, path = "windows/app.rs")]
 mod app;
+mod board;
 #[cfg(target_os = "macos")]
 #[path = "mac/dock.rs"]
 mod dock;
 mod lang;
+mod launch;
 #[cfg_attr(target_os = "macos", path = "mac/login.rs")]
 #[cfg_attr(windows, path = "windows/login.rs")]
 mod login;

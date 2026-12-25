@@ -2,11 +2,11 @@
 //! l'interface les appelle hors du thread principal.
 
 use crate::lang::t;
+use crate::launch::Launch;
 use crate::scan::{Port, Server};
 use crate::sys::{self, Proc};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -15,76 +15,11 @@ const GRACE: Duration = Duration::from_secs(3);
 
 /// Arrête le serveur, son lanceur et tous leurs enfants. Renvoie de quoi le
 /// relancer, si sa commande est connue.
-pub fn stop(server: &Server) -> Result<Option<Stopped>, String> {
+pub fn stop(server: &Server) -> Result<Option<Launch>, String> {
     // Le lanceur a pu disparaître depuis le dernier scan : on vise alors le serveur.
     let root = if alive(&server.stop) { server.stop } else { server.main };
-    let stopped = Stopped::new(server, root);
     stop_tree(root, GRACE)?;
-    Ok(stopped)
-}
-
-/// Un serveur arrêté depuis Vigie, que le menu propose de relancer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stopped {
-    /// `boutique · Vite`
-    pub name: String,
-    dir: PathBuf,
-    command: Vec<String>,
-}
-
-impl Stopped {
-    const KEPT: usize = 5;
-
-    fn new(server: &Server, root: Proc) -> Option<Stopped> {
-        let dir = sys::cwd(root.pid)?;
-        let command = runnable(sys::args(root.pid), &dir)?;
-        Some(Stopped { name: format!("{} · {}", server.project, server.kind), dir, command })
-    }
-
-    /// Relance la commande dans un terminal, où l'on voit ses messages.
-    pub fn start(&self) -> Result<(), String> {
-        if self.dir.is_dir() && sys::run_in_terminal(&self.dir, &self.command) {
-            return Ok(());
-        }
-        Err(format!("{} {}", t("Impossible de relancer", "Could not restart"), self.name))
-    }
-
-    /// Ajoute en tête, sans doublon, et oublie les plus anciens.
-    pub fn remember(self, list: &mut Vec<Stopped>) {
-        list.retain(|s| *s != self);
-        list.insert(0, self);
-        list.truncate(Self::KEPT);
-    }
-}
-
-/// La commande telle qu'on peut la relancer, ou rien si elle est illisible.
-fn runnable(mut args: Vec<String>, dir: &Path) -> Option<Vec<String>> {
-    // Un programme peut remplacer sa commande par un titre. Celui de npm est
-    // une commande valable ; `next-server (v16)`, par exemple, n'en est pas une.
-    if args.first()?.contains(' ') && !Path::new(&args[0]).is_file() {
-        args = args[0].split_whitespace().map(str::to_owned).collect();
-        if args.first()? != "npm" {
-            return None;
-        }
-        // npm retire du titre ses propres options et le `--` : ce qui reste est pour le script.
-        if let Some(i) = args.iter().position(|a| a.starts_with('-')) {
-            args.insert(i, "--".into());
-        }
-    }
-    // `python` désigne celui de l'environnement virtuel, inactif dans un nouveau terminal.
-    if !args[0].contains(['/', '\\']) {
-        let bin = if cfg!(windows) { "Scripts" } else { "bin" };
-        let name = if cfg!(windows) && !args[0].ends_with(".exe") {
-            args[0].clone() + ".exe"
-        } else {
-            args[0].clone()
-        };
-        let local = [".venv", "venv"].iter().map(|v| dir.join(v).join(bin).join(&name)).find(|p| p.is_file());
-        if let Some(path) = local {
-            args[0] = path.to_string_lossy().into_owned();
-        }
-    }
-    Some(args)
+    Ok(Launch::of(server))
 }
 
 fn stop_tree(root: Proc, grace: Duration) -> Result<(), String> {
@@ -246,19 +181,6 @@ mod tests {
         assert!(alive(&root));
         stop_tree(root, GRACE).unwrap();
         child.wait().unwrap();
-    }
-
-    #[test]
-    fn retrouve_une_commande_a_relancer() {
-        let of = |args: &[&str]| {
-            let args = args.iter().map(|a| a.to_string()).collect();
-            runnable(args, Path::new("/")).map(|a| a.join("|"))
-        };
-        assert_eq!(of(&["node", "a b.js", "--x"]).unwrap(), "node|a b.js|--x");
-        assert_eq!(of(&["npm run dev", "", ""]).unwrap(), "npm|run|dev");
-        assert_eq!(of(&["npm run dev --port 3001", ""]).unwrap(), "npm|run|dev|--|--port|3001");
-        assert_eq!(of(&["next-server (v16.1.0)", ""]), None);
-        assert_eq!(of(&[]), None);
     }
 
     #[test]

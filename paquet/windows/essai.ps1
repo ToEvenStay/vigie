@@ -14,8 +14,9 @@ Add-Type -Namespace Win -Name Api -ReferencedAssemblies Accessibility -MemberDef
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, int id, ref Guid iid, out Accessibility.IAccessible found);
 [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, int[] r);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendText(IntPtr h, uint m, IntPtr w, string l);
 public class Button { public IntPtr Handle; public string Name; public int Top, Left; }
 // Rôle et nom annoncés par un lecteur d'écran ; 43 est le rôle « bouton ».
 public static string Spoken(IntPtr h) {
@@ -110,10 +111,10 @@ Check 'la fenêtre s''ouvre' (Wait-For 15 { (Window) -ne 0 -and [Win.Api]::IsWin
 Start-Sleep 2
 Capture '1-fenetre'
 $process = Get-Process vigie
-Check 'neuf boutons' ([Win.Api]::Buttons((Window)).Count -eq 9)
+Check 'douze boutons' ([Win.Api]::Buttons((Window)).Count -eq 12)
 $spoken = @([Win.Api]::Buttons((Window)) | ForEach-Object { [Win.Api]::Spoken($_.Handle) })
 Write-Host "Annoncés : $($spoken -join ', ')"
-Check 'boutons nommés pour un lecteur d''écran' (@($spoken -match '^43 (Copy|Stop|localhost:\d+)').Count -eq 9)
+Check 'boutons nommés pour un lecteur d''écran' (@($spoken -match '^43 (Copy|Stop|localhost:\d+|Add .+ to favorites)').Count -eq 12)
 
 Start-Process $exe
 Start-Sleep 1
@@ -177,6 +178,63 @@ Start-Sleep 1
 
 Click (Buttons 'Copy')[0]
 Check 'copier l''adresse' (Wait-For 5 { (Get-Clipboard) -eq 'http://localhost:8123' })
+
+# Favoris : l'étoile, puis lancer et arrêter depuis la ligne, qui reste en haut.
+$favorites = "$env:APPDATA\Vigie\favorites.json"
+Start-Process cmd '/c npm run dev' -WorkingDirectory $shop -WindowStyle Hidden
+Check 'npm run dev de nouveau dans la fenêtre' (Wait-For 40 { Buttons 'Add boutique to favorites' })
+Click (Buttons 'Add boutique to favorites')[0]
+Check 'mettre en favori' (Wait-For 5 { Buttons 'Remove boutique from favorites' })
+Check 'le favori passe en premier' ((Buttons 'localhost:3100')[0].Top -lt (Buttons 'localhost:8123')[0].Top)
+Check 'favori enregistré' ((Get-Content $favorites -Raw) -match '"npm"')
+Start-Sleep 1
+Capture '4-favori'
+Click (Buttons 'Stop')[0]
+Check 'arrêter un favori' (Wait-For 10 { -not (Listening 3100) -and (Buttons 'Start') })
+Start-Sleep 1
+Capture '5-favori-arrete'
+Click (Buttons 'Start')[0]
+Check 'lancer un favori' (Wait-For 30 { Listening 3100 })
+Check 'lancé par npm' ([bool](Npm))
+Check 'reconnu une fois lancé' (Wait-For 10 { (Buttons 'localhost:3100') -and -not (Buttons 'Start') })
+Click (Buttons 'Stop')[0]
+Check 'arrêter le favori relancé' (Wait-For 10 { -not (Listening 3100) -and (Buttons 'Start') })
+
+# Un projet jamais lancé, ajouté par son dossier.
+$page = New-Item -ItemType Directory -Force "$work\vitrine"
+Set-Content "$page\index.html" '<h1>vitrine</h1>'
+Open-Menu
+[Windows.Forms.SendKeys]::SendWait('a')
+$null = Wait-For 10 { [Win.Api]::FindWindowW('#32770', [NullString]::Value) -ne 0 }
+Start-Sleep 2
+Capture '6-dossier'
+$dialog = [Win.Api]::FindWindowW('#32770', [NullString]::Value)
+$edit = [Win.Api]::FindWindowExW($dialog, [IntPtr]::Zero, 'Edit', [NullString]::Value)
+[void][Win.Api]::SendText($edit, 0x0C, [IntPtr]::Zero, "$page")
+Start-Sleep 1
+$ok = [Win.Api]::FindWindowExW($dialog, [IntPtr]::Zero, 'Button', 'OK')
+[void][Win.Api]::PostMessageW($ok, 0xF5, 0, 0)
+Check 'ajouter un projet' (Wait-For 10 { Buttons 'Remove vitrine from favorites' })
+Start-Sleep 1
+Capture '7-projet-ajoute'
+Click (Buttons 'Start')[1]
+Check 'lancer le projet ajouté' (Wait-For 30 { Listening 8000 })
+Check 'il répond' ((Invoke-WebRequest http://127.0.0.1:8000 -UseBasicParsing).Content -match 'vitrine')
+Check 'reconnu dans sa ligne' (Wait-For 10 { Buttons 'localhost:8000' })
+Click (Buttons 'Stop')[0]
+Check 'arrêter le projet ajouté' (Wait-For 10 { -not (Listening 8000) -and @(Buttons 'Start').Count -eq 2 })
+
+$process | Stop-Process -Force
+Start-Sleep 1
+Start-Process $exe
+Check 'favoris gardés après un redémarrage' (Wait-For 15 { @(Buttons 'Start').Count -eq 2 })
+$process = Get-Process vigie
+[void][Win.Api]::SetWindowPos((Window), [IntPtr]-1, 20, 20, 0, 0, 0x1)
+foreach ($name in 'boutique', 'vitrine') {
+    Click (Buttons "Remove $name from favorites")[0]
+    Start-Sleep 1
+}
+Check 'retirer des favoris' (-not (Buttons 'Start') -and (Get-Content $favorites -Raw).Trim() -eq '[]')
 
 Get-Process python | Stop-Process -Force
 Start-Sleep 3

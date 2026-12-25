@@ -1,40 +1,47 @@
 //! Interface Windows : icône dans la zone de notification et fenêtre, avec les
 //! contrôles du système pour garder le clavier et les lecteurs d'écran.
 
-use crate::actions::{self, Stopped};
+use crate::actions;
+use crate::board::{Board, LaunchId, Row, State as LaunchState};
 use crate::lang::{self, t};
+use crate::launch::{self, Launch};
 use crate::login;
 use crate::scan::{self, Port, Server, now_secs};
 use crate::sys::{Owner, Pid, wide};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateFontIndirectW,
-    DeleteObject, EndPaint, FW_SEMIBOLD, FillRect, GetDC, GetSysColor, GetSysColorBrush,
-    GetTextExtentPoint32W, HDC, HFONT, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
-    ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetTextColor,
+    BeginPaint, COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, ClientToScreen,
+    CreateFontIndirectW, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW,
+    EndPaint, FW_SEMIBOLD, FillRect, GetDC, GetSysColor, GetSysColorBrush, GetTextExtentPoint32W, HDC, HFONT,
+    PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient,
+    SelectObject, SetBkColor, SetTextColor,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Ole::OleInitialize;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::{
-    ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, SetScrollInfo,
+    DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, ODS_FOCUS,
+    ODS_NOFOCUSRECT, SetScrollInfo,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
-    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, NIF_ICON,
+    NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, SHBrowseForFolderW, SHGetPathFromIDListW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -70,11 +77,13 @@ const ROW: i32 = 58;
 const MARGIN: i32 = 16;
 const GAP: i32 = 8;
 const BUTTON: i32 = 30;
+const STAR: i32 = 28;
 const MIN_TEXT: i32 = 150;
 
 #[derive(Clone)]
 enum Action {
     Show,
+    AddProject,
     StopAll,
     Login,
     Website,
@@ -84,7 +93,11 @@ enum Action {
     Folder(Server),
     Stop(Server),
     ShowOwner(Server),
-    Restart(Stopped),
+    /// L'étoile d'un serveur, puis celle d'une ligne arrêtée.
+    Favorite(Server),
+    FavoriteLaunch(LaunchId),
+    Start(LaunchId),
+    LaunchFolder(PathBuf),
 }
 
 impl Action {
@@ -96,6 +109,9 @@ impl Action {
             Action::Copy(s, p) => (2, s.main.pid, p.number),
             Action::Folder(s) => (3, s.main.pid, 0),
             Action::Stop(s) => (4, s.main.pid, 0),
+            Action::Favorite(s) => (5, s.main.pid, 0),
+            Action::FavoriteLaunch(LaunchId::Favorite(i)) => (6, *i as Pid, 0),
+            Action::Start(LaunchId::Favorite(i)) => (7, *i as Pid, 0),
             _ => (0, 0, 0),
         }
     }
@@ -103,9 +119,10 @@ impl Action {
 
 struct State {
     hwnd: Cell<HWND>,
-    servers: RefCell<Vec<Server>>,
-    stopping: RefCell<HashSet<Pid>>,
-    stopped: RefCell<Vec<Stopped>>,
+    board: RefCell<Board>,
+    /// Ce qui est affiché, tiré de `board`. Les serveurs arrêtés hors favoris
+    /// ne sont que dans le menu de l'icône.
+    rows: RefCell<Vec<Row>>,
     /// Contrôles de la liste, recréés quand elle change.
     controls: RefCell<Vec<HWND>>,
     /// Textes en gris, dont les durées avancent chaque minute.
@@ -126,9 +143,8 @@ thread_local! {
     /// N'existe que sur le thread de l'interface.
     static STATE: State = State {
         hwnd: Cell::new(null_mut()),
-        servers: RefCell::new(Vec::new()),
-        stopping: RefCell::new(HashSet::new()),
-        stopped: RefCell::new(Vec::new()),
+        board: RefCell::new(Board::load()),
+        rows: RefCell::new(Vec::new()),
         controls: RefCell::new(Vec::new()),
         infos: RefCell::new(Vec::new()),
         actions: RefCell::new(Vec::new()),
@@ -172,6 +188,8 @@ pub fn run() {
             dwICC: ICC_STANDARD_CLASSES,
         };
         InitCommonControlsEx(&controls);
+        // Demandé par la fenêtre de choix d'un dossier.
+        OleInitialize(null());
 
         let instance = GetModuleHandleW(null());
         let window_class = WNDCLASSW {
@@ -265,6 +283,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 tray(NIM_MODIFY);
             }
             WM_PAINT => paint(),
+            WM_DRAWITEM => draw_star(&*(l as *const DRAWITEMSTRUCT)),
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 let gray = with(|s| s.infos.borrow().contains(&(l as HWND)));
                 let hdc = w as HDC;
@@ -337,14 +356,10 @@ fn show_window() {
 
 /// Rescanne et ne redessine que si quelque chose a changé.
 fn refresh() {
-    let mut servers = scan::scan();
-    with(|s| scan::steady_memory(&s.servers.borrow(), &mut servers));
+    let servers = scan::scan();
     let (changed, minute) = with(|s| {
-        s.stopping.borrow_mut().retain(|pid| servers.iter().any(|s| s.main.pid == *pid));
-        let changed = *s.servers.borrow() != servers;
-        if changed {
-            s.servers.replace(servers);
-        }
+        s.board.borrow_mut().update(servers);
+        let changed = *s.rows.borrow() != rows();
         (changed, s.drawn_minute.replace(now_secs() / 60) != now_secs() / 60)
     });
     if changed {
@@ -352,9 +367,9 @@ fn refresh() {
     } else if minute {
         // Les durées avancent sans recréer les boutons.
         let texts = with(|s| {
-            let servers = s.servers.borrow();
+            let rows = s.rows.borrow();
             let infos = s.infos.borrow();
-            let texts = servers.iter().map(Server::summary).collect::<Vec<_>>();
+            let texts = rows.iter().map(Row::info).collect::<Vec<_>>();
             infos.iter().copied().zip(texts).collect::<Vec<_>>()
         });
         for (label, text) in texts {
@@ -363,8 +378,20 @@ fn refresh() {
     }
 }
 
+fn servers() -> Vec<Server> {
+    with(|s| s.board.borrow().servers().to_vec())
+}
+
+fn rows() -> Vec<Row> {
+    let mut rows = with(|s| s.board.borrow().rows());
+    rows.retain(|r| !matches!(r, Row::Launch { id: LaunchId::Stopped(_), .. }));
+    rows
+}
+
 fn draw() {
-    let count = with(|s| s.servers.borrow().len());
+    let shown = rows();
+    with(|s| s.rows.replace(shown));
+    let count = servers().len();
     set_text(hwnd(), &format!("Vigie – {}", lang::count(count)));
     tray(NIM_MODIFY);
     rebuild();
@@ -400,8 +427,8 @@ fn rebuild() {
             DestroyWindow(control);
         }
 
-        let (servers, stopping) = with(|s| (s.servers.borrow().clone(), s.stopping.borrow().clone()));
-        let height = servers.len() as i32 * px(ROW);
+        let rows = with(|s| s.rows.borrow().clone());
+        let height = rows.len() as i32 * px(ROW);
         let mut client: RECT = zeroed();
         GetClientRect(hwnd, &mut client);
         let top = with(|s| s.scroll.get()).clamp(0, (height - client.bottom).max(0));
@@ -419,12 +446,11 @@ fn rebuild() {
         SetScrollInfo(hwnd, SB_VERT, &scroll, 1);
         GetClientRect(hwnd, &mut client);
 
-        if servers.is_empty() {
+        if rows.is_empty() {
             empty_state(client);
         }
-        for (i, server) in servers.iter().enumerate() {
-            let y = i as i32 * px(ROW) - top;
-            row(server, stopping.contains(&server.main.pid), y, client.right);
+        for (i, content) in rows.iter().enumerate() {
+            row(content, i as i32 * px(ROW) - top, client.right);
         }
 
         SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
@@ -444,12 +470,15 @@ fn empty_state(client: RECT) {
     let (width, middle) = (client.right, client.bottom / 2);
     let title = t("Aucun serveur de développement", "No dev servers running");
     let hint = t("Lancez-en un : il apparaîtra ici tout seul.", "Start one and it will show up here.");
-    label(title, true, SS_CENTER, [0, middle - px(26), width, px(26)]);
-    label(hint, false, SS_CENTER, [0, middle + px(2), width, px(22)]);
+    label(title, true, SS_CENTER, [0, middle - px(48), width, px(26)]);
+    label(hint, false, SS_CENTER, [0, middle - px(20), width, px(22)]);
+    let add = t("Ajouter un projet…", "Add a project…");
+    let w = button_width(add);
+    button(add, Action::AddProject, [(width - w) / 2, middle + px(12), w, px(BUTTON)]);
 }
 
-/// Une ligne : le texte à gauche, les boutons alignés à droite.
-fn row(server: &Server, stopping: bool, y: i32, width: i32) {
+/// Une ligne : l'étoile et le texte à gauche, les boutons alignés à droite.
+fn row(content: &Row, y: i32, width: i32) {
     let button_y = y + (px(ROW) - px(BUTTON)) / 2;
     let mut right = width - px(MARGIN);
     let mut place = |w: i32| {
@@ -461,16 +490,24 @@ fn row(server: &Server, stopping: bool, y: i32, width: i32) {
 
     // Créés de gauche à droite pour l'ordre de Tab, donc placés d'abord.
     let mut controls: Vec<([i32; 4], String, Option<Action>)> = Vec::new();
-    if stopping {
-        controls.push((place(px(140)), t("Arrêt en cours…", "Stopping…").into(), None));
-    } else {
+    let mut wait = None;
+    if let Row::Launch { id, state, .. } = content {
+        if *state == LaunchState::Starting {
+            wait = Some(t("Démarrage…", "Starting…"));
+        } else {
+            let start = t("Lancer", "Start");
+            controls.push((place(button_width(start)), start.into(), Some(Action::Start(*id))));
+        }
+    } else if let Row::Server { stopping: true, .. } = content {
+        wait = Some(t("Arrêt en cours…", "Stopping…"));
+    } else if let Row::Server { server, .. } = content {
         let stop = t("Arrêter", "Stop");
         let copy = t("Copier", "Copy");
         controls.push((place(button_width(stop)), stop.into(), Some(Action::Stop(server.clone()))));
         let first = server.ports[0].clone();
         controls.push((place(button_width(copy)), copy.into(), Some(Action::Copy(server.clone(), first))));
         // Le port principal reste toujours visible, à gauche des autres.
-        let mut room = width - px(MARGIN) - px(MIN_TEXT) - button_width(stop) - button_width(copy);
+        let mut room = width - px(MARGIN) - px(STAR) - px(MIN_TEXT) - button_width(stop) - button_width(copy);
         let shown = server.ports.iter().enumerate().take_while(|(i, p)| {
             room -= button_width(&p.address()) + px(GAP);
             *i == 0 || room > 0
@@ -483,15 +520,29 @@ fn row(server: &Server, stopping: bool, y: i32, width: i32) {
         }
     }
 
-    let text = right - px(MARGIN);
-    label(&server.project, true, SS_ENDELLIPSIS, [px(MARGIN), y + px(9), text, px(21)]);
-    label(&server.summary(), false, SS_ENDELLIPSIS, [px(MARGIN), y + px(31), text, px(18)]);
+    if let Some(wait) = wait {
+        controls.push((place(px(140)), wait.into(), None));
+    }
+
+    let star = match content {
+        Row::Server { stopping: true, .. } => None,
+        Row::Server { server, .. } => Some(Action::Favorite(server.clone())),
+        Row::Launch { id, .. } => Some(Action::FavoriteLaunch(*id)),
+    };
+    if let Some(action) = star {
+        let rect = [px(MARGIN) - px(6), button_y, px(STAR), px(BUTTON)];
+        add_button(&content.star_label(), action, BS_OWNERDRAW, rect);
+    }
+    let x = px(MARGIN) + px(STAR);
+    let text = right - x;
+    label(content.title(), true, SS_ENDELLIPSIS, [x, y + px(9), text, px(21)]);
+    label(&content.info(), false, SS_ENDELLIPSIS, [x, y + px(31), text, px(18)]);
     for (rect, text, action) in controls.into_iter().rev() {
         match action {
             Some(action) => button(&text, action, rect),
             None => {
                 // Texte seul : ajouté sans être compté parmi les durées à mettre à jour.
-                let style = SS_CENTERIMAGE | if stopping { SS_RIGHT } else { SS_CENTER };
+                let style = SS_CENTERIMAGE | if wait.is_some() { SS_RIGHT } else { SS_CENTER };
                 control("STATIC", &text, SS_NOPREFIX | style, 0, rect, false);
             }
         }
@@ -507,11 +558,15 @@ fn label(text: &str, primary: bool, style: u32, rect: [i32; 4]) {
 }
 
 fn button(text: &str, action: Action, rect: [i32; 4]) {
+    add_button(text, action, BS_PUSHBUTTON, rect);
+}
+
+fn add_button(text: &str, action: Action, kind: i32, rect: [i32; 4]) {
     let id = with(|s| {
         s.actions.borrow_mut().push(action);
         FIRST_ID + s.actions.borrow().len() - 1
     });
-    let style = WS_TABSTOP | BS_PUSHBUTTON as u32 | BS_NOTIFY as u32;
+    let style = WS_TABSTOP | kind as u32 | BS_NOTIFY as u32;
     control("BUTTON", &text.replace('&', "&&"), style, id, rect, false);
 }
 
@@ -533,6 +588,35 @@ fn control(class: &str, text: &str, style: u32, id: usize, [x, y, w, h]: [i32; 4
     }
 }
 
+/// L'étoile d'une ligne. Son texte, invisible, est lu par les lecteurs d'écran.
+fn draw_star(item: &DRAWITEMSTRUCT) {
+    let favorite = with(|s| {
+        let server = match s.actions.borrow().get((item.CtlID as usize).wrapping_sub(FIRST_ID)) {
+            Some(Action::Favorite(server)) => server.main,
+            _ => return true,
+        };
+        let is_it = |r: &Row| matches!(r, Row::Server { server: s, .. } if s.main == server);
+        s.rows.borrow().iter().find(|r| is_it(r)).is_some_and(Row::is_favorite)
+    });
+    let mut rect = item.rcItem;
+    let star: Vec<u16> = if favorite { "★" } else { "☆" }.encode_utf16().collect();
+    // SAFETY: le contexte appartient à Windows, qui reçoit sa police d'origine.
+    unsafe {
+        FillRect(item.hDC, &rect, GetSysColorBrush(COLOR_WINDOW));
+        let old = SelectObject(item.hDC, with(|s| s.bold.get()));
+        let gold = 0x0000_9ae0; // 0x00BBGGRR
+        SetTextColor(item.hDC, if favorite { gold } else { GetSysColor(COLOR_GRAYTEXT) });
+        SetBkColor(item.hDC, GetSysColor(COLOR_WINDOW));
+        let format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+        DrawTextW(item.hDC, star.as_ptr(), star.len() as i32, &mut rect, format);
+        SelectObject(item.hDC, old);
+        if item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0 {
+            SetTextColor(item.hDC, GetSysColor(COLOR_WINDOWTEXT));
+            DrawFocusRect(item.hDC, &item.rcItem);
+        }
+    }
+}
+
 fn button_width(text: &str) -> i32 {
     let text: Vec<u16> = text.encode_utf16().collect();
     let mut size = SIZE { cx: 0, cy: 0 };
@@ -550,7 +634,7 @@ fn button_width(text: &str) -> i32 {
 /// Traits entre les lignes. Le reste est dessiné par les contrôles.
 fn paint() {
     let hwnd = hwnd();
-    let (rows, top) = with(|s| (s.servers.borrow().len() as i32, s.scroll.get()));
+    let (rows, top) = with(|s| (s.rows.borrow().len() as i32, s.scroll.get()));
     // SAFETY: BeginPaint et EndPaint vont par paire.
     unsafe {
         let mut ps: PAINTSTRUCT = zeroed();
@@ -594,7 +678,7 @@ fn scroll_to(target: i32) {
     unsafe {
         let mut client: RECT = zeroed();
         GetClientRect(hwnd, &mut client);
-        let height = with(|s| s.servers.borrow().len()) as i32 * px(ROW);
+        let height = with(|s| s.rows.borrow().len()) as i32 * px(ROW);
         let target = target.clamp(0, (height - client.bottom).max(0));
         let delta = with(|s| s.scroll.replace(target)) - target;
         if delta != 0 {
@@ -672,13 +756,24 @@ fn perform(action: Action) {
                 owner.show();
             }
         }
-        Action::Restart(server) => {
-            with(|s| s.stopped.borrow_mut().retain(|other| *other != server));
-            background(move || server.start());
+        Action::Favorite(server) => {
+            favorites_changed(with(|s| s.board.borrow_mut().toggle_server(&server)));
         }
+        Action::FavoriteLaunch(id) => {
+            favorites_changed(with(|s| s.board.borrow_mut().toggle_launch(id)));
+        }
+        Action::Start(id) => {
+            let launch = with(|s| s.board.borrow_mut().start(id));
+            draw();
+            if let Some(launch) = launch {
+                start(launch);
+            }
+        }
+        Action::LaunchFolder(dir) => background(move || actions::open(dir.as_os_str())),
+        Action::AddProject => add_project(),
         Action::StopAll => {
             // La liste est figée avant la question : on n'arrête que ce qui a été montré.
-            let servers = with(|s| s.servers.borrow().clone());
+            let servers = servers();
             if !servers.is_empty() && confirm_stop_all(&servers) {
                 servers.into_iter().for_each(stop);
             }
@@ -696,27 +791,105 @@ fn perform(action: Action) {
     }
 }
 
+fn start(launch: Launch) {
+    std::thread::spawn(move || {
+        if let Err(message) = launch.start() {
+            on_main(move || {
+                with(|s| s.board.borrow_mut().start_failed(&launch));
+                draw();
+                alert(t("Lancement impossible", "Could not start"), &message);
+            });
+        }
+    });
+}
+
+fn favorites_changed(result: Result<(), String>) {
+    draw();
+    if let Err(message) = result {
+        alert(t("Favoris inchangés", "Favorites unchanged"), &message);
+    }
+}
+
+/// Demande un dossier. S'il a plusieurs commandes possibles, un menu fait choisir.
+fn add_project() {
+    show_window();
+    let Some(dir) = ask_folder() else {
+        return;
+    };
+    let mut found: Vec<String> = launch::suggestions(&dir).iter().map(|c| c.join(" ")).collect();
+    let line = match found.len() {
+        0 => {
+            let message = t(
+                "Lancez une fois ce projet dans votre terminal, puis cliquez sur son étoile ici.",
+                "Start this project once in your terminal, then click its star here.",
+            );
+            return alert(t("Aucune commande trouvée", "No command found"), message);
+        }
+        1 => found.remove(0),
+        _ => {
+            // SAFETY: textes terminés par un zéro, copiés par Windows ; `track` détruit le menu.
+            let chosen = unsafe {
+                let menu = CreatePopupMenu();
+                let title = t("Avec quelle commande le lancer ?", "Which command starts it?");
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(title).as_ptr());
+                for (i, line) in found.iter().enumerate() {
+                    AppendMenuW(menu, MF_STRING, i + 1, wide(escape(line)).as_ptr());
+                }
+                let mut corner = POINT { x: px(MARGIN), y: px(MARGIN) };
+                ClientToScreen(hwnd(), &mut corner);
+                track(menu, corner.x, corner.y)
+            };
+            if chosen == 0 {
+                return;
+            }
+            found.swap_remove(chosen - 1)
+        }
+    };
+    if let Some(launch) = Launch::parse(&dir, &line) {
+        favorites_changed(with(|s| s.board.borrow_mut().add(launch)));
+    }
+}
+
+fn ask_folder() -> Option<PathBuf> {
+    let title = wide(t("Dossier du projet à lancer :", "Folder of the project to start:"));
+    let mut name = [0u16; 260];
+    let mut path = [0u16; 260];
+    // SAFETY: tampons de MAX_PATH caractères, comme le demandent ces fonctions ;
+    // la liste d'identifiants est libérée après usage.
+    unsafe {
+        let info = BROWSEINFOW {
+            hwndOwner: hwnd(),
+            pszDisplayName: name.as_mut_ptr(),
+            lpszTitle: title.as_ptr(),
+            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX | BIF_NONEWFOLDERBUTTON,
+            ..zeroed()
+        };
+        let list = SHBrowseForFolderW(&info);
+        if list.is_null() {
+            return None;
+        }
+        let ok = SHGetPathFromIDListW(list, path.as_mut_ptr()) != 0;
+        CoTaskMemFree(list.cast());
+        let end = path.iter().position(|&c| c == 0)?;
+        (ok && end > 0).then(|| Path::new(&String::from_utf16_lossy(&path[..end])).to_path_buf())
+    }
+}
+
 fn stop(server: Server) {
-    let pid = server.main.pid;
-    if !with(|s| s.stopping.borrow_mut().insert(pid)) {
+    if !with(|s| s.board.borrow_mut().stop_begins(&server)) {
         return;
     }
     draw();
     std::thread::spawn(move || {
         let result = actions::stop(&server);
         on_main(move || {
-            with(|s| s.stopping.borrow_mut().remove(&pid));
+            let (stopped, message) = match result {
+                Ok(stopped) => (stopped, None),
+                Err(message) => (None, Some(message)),
+            };
+            with(|s| s.board.borrow_mut().stop_ends(&server, stopped));
             refresh();
             draw();
-            let message = match result {
-                Ok(stopped) => {
-                    if let Some(stopped) = stopped {
-                        with(|s| stopped.remember(&mut s.stopped.borrow_mut()));
-                    }
-                    None
-                }
-                Err(message) => Some(message),
-            };
             if let Some(message) = message {
                 let title = match lang::french() {
                     true => format!("« {} » n'a pas pu être arrêté", server.project),
@@ -755,7 +928,7 @@ fn message_box(text: &str, style: u32) -> i32 {
 
 /// Ajoute, met à jour ou retire l'icône de la zone de notification.
 fn tray(operation: u32) {
-    let count = with(|s| s.servers.borrow().len());
+    let count = servers().len();
     // SAFETY: structure de la taille annoncée ; le texte tient dans `szTip` avec son zéro.
     unsafe {
         let instance = GetModuleHandleW(null());
@@ -782,36 +955,47 @@ fn tray(operation: u32) {
 /// reste juste même si la liste bouge pendant que le menu est ouvert.
 fn show_menu(x: i32, y: i32) {
     refresh();
-    let (servers, stopping) = with(|s| (s.servers.borrow().clone(), s.stopping.borrow().clone()));
+    let count = servers().len();
+    let rows = with(|s| s.board.borrow().rows());
     let mut actions: Vec<Action> = Vec::new();
     // SAFETY: textes terminés par un zéro, copiés par Windows ; `track` détruit le menu.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(lang::count(servers.len())).as_ptr());
-        for server in &servers {
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(lang::count(count)).as_ptr());
+        for content in &rows {
+            let Row::Server { server, favorite, stopping } = content else {
+                continue;
+            };
             let ports: Vec<String> = server.ports.iter().map(|p| format!(":{}", p.number)).collect();
             let title = escape(&format!("{}  {}", server.project, ports.join(" ")));
-            if stopping.contains(&server.main.pid) {
+            if *stopping {
                 let title = format!("{title}  {}", t("Arrêt en cours…", "Stopping…"));
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(title).as_ptr());
             } else {
-                let submenu = server_menu(server, &mut actions);
+                let submenu = server_menu(server, *favorite, &mut actions);
                 AppendMenuW(menu, MF_POPUP, submenu as usize, wide(title).as_ptr());
             }
         }
-        let stopped = with(|s| s.stopped.borrow().clone());
-        if !stopped.is_empty() {
+        if rows.iter().any(|r| matches!(r, Row::Launch { .. })) {
             separator(menu);
         }
-        for server in stopped {
-            let title = format!("{} {}", t("Relancer", "Restart"), server.name);
-            add(menu, &title, Action::Restart(server), &mut actions);
+        for content in &rows {
+            if let Row::Launch { launch, id, state } = content
+                && *state != LaunchState::Starting
+            {
+                let verb = match id {
+                    LaunchId::Favorite(_) => t("Lancer", "Start"),
+                    LaunchId::Stopped(_) => t("Relancer", "Restart"),
+                };
+                add(menu, &format!("{verb} {}", launch.name()), Action::Start(*id), &mut actions);
+            }
         }
         separator(menu);
         add(menu, t("Afficher la fenêtre", "Show window"), Action::Show, &mut actions);
         SetMenuDefaultItem(menu, actions.len() as u32, 0);
+        add(menu, t("Ajouter un projet…", "Add a project…"), Action::AddProject, &mut actions);
         add(menu, t("Tout arrêter…", "Stop all…"), Action::StopAll, &mut actions);
-        if servers.is_empty() {
+        if count == 0 {
             EnableMenuItem(menu, actions.len() as u32, MF_BYCOMMAND | MF_GRAYED);
         }
         separator(menu);
@@ -860,16 +1044,43 @@ fn show_row_menu(mut x: i32, mut y: i32) {
         ScreenToClient(hwnd(), &mut point);
         (point.y + with(|s| s.scroll.get())).div_euclid(px(ROW))
     };
-    let server = with(|s| s.servers.borrow().get(usize::try_from(row).ok()?).cloned());
-    if let Some(server) = server.filter(|s| !with(|state| state.stopping.borrow().contains(&s.main.pid))) {
-        let mut actions = Vec::new();
-        // SAFETY: le menu est détruit par `track`.
-        let chosen = unsafe { track(server_menu(&server, &mut actions), x, y) };
-        choose(chosen, actions);
+    let row = with(|s| s.rows.borrow().get(usize::try_from(row).ok()?).cloned());
+    let mut actions = Vec::new();
+    // SAFETY: le menu est détruit par `track`.
+    let chosen = unsafe {
+        let menu = match row {
+            Some(Row::Server { server, favorite, stopping: false }) => {
+                server_menu(&server, favorite, &mut actions)
+            }
+            Some(Row::Launch { launch, id, state }) => launch_menu(launch, id, state, &mut actions),
+            // Ailleurs que sur une ligne : de quoi en ajouter une.
+            None => {
+                let menu = CreatePopupMenu();
+                add(menu, t("Ajouter un projet…", "Add a project…"), Action::AddProject, &mut actions);
+                menu
+            }
+            _ => return,
+        };
+        track(menu, x, y)
+    };
+    choose(chosen, actions);
+}
+
+unsafe fn launch_menu(launch: Launch, id: LaunchId, state: LaunchState, actions: &mut Vec<Action>) -> HMENU {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if state != LaunchState::Starting {
+            add(menu, t("Lancer", "Start"), Action::Start(id), actions);
+        }
+        add(menu, t("Ouvrir le dossier", "Open folder"), Action::LaunchFolder(launch.dir), actions);
+        separator(menu);
+        let title = t("Retirer des favoris", "Remove from favorites");
+        add(menu, title, Action::FavoriteLaunch(id), actions);
+        menu
     }
 }
 
-unsafe fn server_menu(server: &Server, actions: &mut Vec<Action>) -> HMENU {
+unsafe fn server_menu(server: &Server, favorite: bool, actions: &mut Vec<Action>) -> HMENU {
     unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(escape(&server.summary())).as_ptr());
@@ -891,6 +1102,12 @@ unsafe fn server_menu(server: &Server, actions: &mut Vec<Action>) -> HMENU {
             let title = format!("{} {}", t("Afficher", "Show"), owner.name);
             add(menu, &title, Action::ShowOwner(server.clone()), actions);
         }
+        let title = if favorite {
+            t("Retirer des favoris", "Remove from favorites")
+        } else {
+            t("Ajouter aux favoris", "Add to favorites")
+        };
+        add(menu, title, Action::Favorite(server.clone()), actions);
         separator(menu);
         add(menu, t("Arrêter", "Stop"), Action::Stop(server.clone()), actions);
         menu

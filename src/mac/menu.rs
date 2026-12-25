@@ -1,6 +1,7 @@
 //! Menus : options, actions d'un serveur, et menu principal de l'application.
 
-use crate::app::{Delegate, tag};
+use crate::app::{Delegate, launch_tag, tag};
+use crate::board::{LaunchId, State};
 use crate::lang::t;
 use crate::scan::Server;
 use crate::sys::Owner;
@@ -24,6 +25,7 @@ pub fn options(target: &Delegate, any_server: bool, window_open: bool) -> Retain
     if !window_open {
         add(t("Afficher la fenêtre", "Show window"), sel!(showWindow:));
     }
+    add(t("Ajouter un projet…", "Add a project…"), sel!(addProject:));
     add(t("Tout arrêter…", "Stop all…"), sel!(stopAll:)).setEnabled(any_server);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     check(&add(t("Afficher dans le Dock", "Show in Dock"), sel!(toggleDock:)), dock::enabled());
@@ -43,7 +45,7 @@ fn website_item(target: &Delegate) -> Retained<NSMenuItem> {
     action(target, title, sel!(openWebsite:), "")
 }
 
-pub fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
+pub fn server_menu(target: &Delegate, server: &Server, favorite: bool) -> Retained<NSMenu> {
     let mtm = target.mtm();
     let menu = NSMenu::new(mtm);
     let add = |title: &str, selector: Sel, port: u16| {
@@ -67,9 +69,39 @@ pub fn server_menu(target: &Delegate, server: &Server) -> Retained<NSMenu> {
     if let Some(owner) = Owner::of(server.stop.pid) {
         add(&format!("{} {}", t("Afficher", "Show"), owner.name), sel!(showOwner:), 0);
     }
+    add(favorite_title(favorite), sel!(toggleFavorite:), 0);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(t("Arrêter", "Stop"), sel!(stopServer:), 0);
     menu
+}
+
+/// Clic droit sur un favori ou un serveur arrêté.
+pub fn launch_menu(target: &Delegate, id: LaunchId, state: State) -> Retained<NSMenu> {
+    let mtm = target.mtm();
+    let menu = NSMenu::new(mtm);
+    let add = |title: &str, selector: Sel| {
+        let item = action(target, title, selector, "");
+        item.setTag(launch_tag(id));
+        menu.addItem(&item);
+    };
+    if state != State::Starting {
+        add(t("Lancer", "Start"), sel!(startLaunch:));
+    }
+    add(t("Ouvrir le dossier", "Open folder"), sel!(openLaunchFolder:));
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add(favorite_title(matches!(id, LaunchId::Favorite(_))), sel!(toggleFavorite:));
+    if matches!(id, LaunchId::Stopped(_)) {
+        add(t("Retirer de la liste", "Remove from the list"), sel!(forget:));
+    }
+    menu
+}
+
+fn favorite_title(favorite: bool) -> &'static str {
+    if favorite {
+        t("Retirer des favoris", "Remove from favorites")
+    } else {
+        t("Ajouter aux favoris", "Add to favorites")
+    }
 }
 
 /// Menu en haut de l'écran quand la fenêtre est au premier plan.
@@ -97,8 +129,19 @@ pub fn main_menu(target: &Delegate) -> Retained<NSMenu> {
     add(
         t("Serveurs", "Servers"),
         &[
+            action(target, t("Ajouter un projet…", "Add a project…"), sel!(addProject:), "n"),
             action(target, t("Actualiser", "Refresh"), sel!(refreshNow:), "r"),
             action(target, t("Tout arrêter…", "Stop all…"), sel!(stopAll:), ""),
+        ],
+    );
+    // Sans ce menu, Cmd+C et Cmd+V ne feraient rien dans le champ de la commande.
+    add(
+        t("Édition", "Edit"),
+        &[
+            item(t("Couper", "Cut"), Some(sel!(cut:)), "x", mtm),
+            item(t("Copier", "Copy"), Some(sel!(copy:)), "c", mtm),
+            item(t("Coller", "Paste"), Some(sel!(paste:)), "v", mtm),
+            item(t("Tout sélectionner", "Select all"), Some(sel!(selectAll:)), "a", mtm),
         ],
     );
     add(

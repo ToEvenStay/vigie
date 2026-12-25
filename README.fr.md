@@ -40,6 +40,11 @@ complémentaires », puis « Exécuter quand même ».
   qui est choisi s'arrête. Sur macOS, le serveur a 3 secondes pour se fermer
   proprement. Sous Windows il est coupé aussitôt : Ctrl+C toucherait aussi votre
   terminal.
+- **Lancer** : un clic sur l'étoile d'un serveur le garde en haut de la liste, en
+  marche ou non, et permet de le lancer d'un clic. On peut aussi ajouter le dossier
+  d'un projet : Vigie trouve sa commande habituelle (scripts de `package.json`, Django,
+  Rails, Cargo…), modifiable sur macOS. Elle s'exécute dans ce dossier, dans un
+  terminal, où l'on lit ses messages.
 - **Relancer** : un serveur arrêté depuis Vigie peut repartir avec la même
   commande, dans un nouveau terminal. Les variables définies à la main
   ne sont pas reprises.

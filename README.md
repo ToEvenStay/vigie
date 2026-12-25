@@ -1,7 +1,7 @@
 # Vigie
 
 A small native app for macOS and Windows, written in Rust, that shows the dev
-servers running on your computer, opens them and stops them. It lives in the menu
+servers running on your computer, opens, stops and starts them. It lives in the menu
 bar (or the notification area), out of the Dock, and in a window if you prefer.
 
 **[vigie.toevenstay.com](https://vigie.toevenstay.com/en/)** · [Français](README.fr.md)
@@ -34,6 +34,10 @@ if SmartScreen steps in, click "More info", then "Run anyway".
   If one launcher runs several servers (`turbo dev`), only the one you picked stops.
   On macOS, servers get 3 seconds to shut down cleanly before being forced. On
   Windows they are terminated at once: Ctrl+C would also reach your terminal.
+- **Start**: click the star of a server to keep it at the top of the list, running or
+  not, and start it again in one click. Or add a project folder: Vigie finds its usual
+  command (`package.json` scripts, Django, Rails, Cargo…), which you can edit on macOS.
+  It runs in that folder, in a terminal, where you can read its output.
 - **Restart**: a server stopped from Vigie can be restarted with the same
   command, in a new terminal. Variables set by hand are not kept.
 - **Out of the way**: on macOS, click the icon for the full list, right-click it for the
@@ -68,7 +72,9 @@ a GitHub machine ([`essai.ps1`](paquet/windows/essai.ps1)).
 | File | Role |
 | --- | --- |
 | `src/scan.rs` | Recognizes, groups and names servers |
-| `src/actions.rs` | Stops and restarts servers, finds the URL |
+| `src/launch.rs` | Commands: reads, suggests and starts them |
+| `src/board.rs` | Favorites, and what the list shows |
+| `src/actions.rs` | Stops servers, finds the URL |
 | `src/lang.rs` | French and English |
 | `src/mac/` | libproc, sysctl and AppKit |
 | `src/windows/` | Win32 |

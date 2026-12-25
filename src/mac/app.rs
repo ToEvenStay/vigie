@@ -1,7 +1,9 @@
 //! Interface : icône de barre de menus, son panneau et la fenêtre, dans un seul processus.
 
-use crate::actions::{self, Stopped};
+use crate::actions;
+use crate::board::{Board, LaunchId, Row};
 use crate::lang::{self, t};
+use crate::launch::{self, Launch};
 use crate::scan::{self, Port, Server, now_secs};
 use crate::sys::Owner;
 use crate::{dock, login, menu, window};
@@ -10,17 +12,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate, NSButton,
-    NSCellImagePosition, NSControlTextEditingDelegate, NSEventMask, NSEventModifierFlags, NSEventType,
-    NSImage, NSPasteboard, NSPasteboardTypeString, NSPopoverDelegate, NSStatusBar, NSStatusItem,
-    NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSVariableStatusItemLength,
-    NSView, NSWindowDelegate,
+    NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate,
+    NSCellImagePosition, NSComboBox, NSControlTextEditingDelegate, NSEventMask, NSEventModifierFlags,
+    NSEventType, NSImage, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString,
+    NSPopoverDelegate, NSStatusBar, NSStatusItem, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSVariableStatusItemLength, NSView, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRectEdge, NSString, NSTimer, ns_string,
+    NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+    NSTimer, ns_string,
 };
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::path::Path;
 use std::time::Duration;
 
 /// Page de Vigie, où trouver la dernière version.
@@ -38,9 +41,9 @@ thread_local! {
 
 #[derive(Default)]
 pub struct State {
-    servers: RefCell<Vec<Server>>,
-    stopping: RefCell<HashSet<i32>>,
-    stopped: RefCell<Vec<Stopped>>,
+    board: RefCell<Board>,
+    /// Ce qui est affiché, tiré de `board`.
+    rows: RefCell<Vec<Row>>,
     status_item: OnceCell<Retained<NSStatusItem>>,
     window: OnceCell<window::Window>,
     panel: OnceCell<window::Panel>,
@@ -92,7 +95,7 @@ define_class!(
     unsafe impl NSTableViewDataSource for Delegate {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn number_of_rows(&self, _: &NSTableView) -> NSInteger {
-            self.rows() as NSInteger
+            self.ivars().rows.borrow().len() as NSInteger
         }
     }
 
@@ -193,16 +196,52 @@ define_class!(
             }
         }
 
-        #[unsafe(method(restart:))]
-        fn restart(&self, sender: &NSButton) {
-            if let Some(server) = self.take_stopped(sender) {
-                background(move || server.start());
+        #[unsafe(method(startLaunch:))]
+        fn start_launch(&self, sender: &AnyObject) {
+            let launch = launch_id(sender).and_then(|id| self.ivars().board.borrow_mut().start(id));
+            self.draw();
+            if let Some(launch) = launch {
+                self.start(launch);
             }
         }
 
         #[unsafe(method(forget:))]
-        fn forget(&self, sender: &NSButton) {
-            self.take_stopped(sender);
+        fn forget(&self, sender: &AnyObject) {
+            if let Some(id) = launch_id(sender) {
+                self.ivars().board.borrow_mut().forget(id);
+                self.draw();
+            }
+        }
+
+        #[unsafe(method(toggleFavorite:))]
+        fn toggle_favorite(&self, sender: &AnyObject) {
+            let result = match (launch_id(sender), self.target(sender)) {
+                (Some(id), _) => self.ivars().board.borrow_mut().toggle_launch(id),
+                (None, Some((server, _))) => self.ivars().board.borrow_mut().toggle_server(&server),
+                (None, None) => return,
+            };
+            self.favorites_changed(result);
+        }
+
+        #[unsafe(method(openLaunchFolder:))]
+        fn open_launch_folder(&self, sender: &AnyObject) {
+            let board = self.ivars().board.borrow();
+            if let Some(dir) = launch_id(sender).and_then(|id| Some(board.launch(id)?.dir.clone())) {
+                background(move || actions::open(dir.as_os_str()));
+            }
+        }
+
+        #[unsafe(method(addProject:))]
+        fn add_project(&self, _: Option<&AnyObject>) {
+            let from_window = self.window_open();
+            if let Some(panel) = self.ivars().panel.get() {
+                panel.popover.close();
+            }
+            if let Some(launch) = self.ask_project() {
+                let result = self.ivars().board.borrow_mut().add(launch);
+                self.favorites_changed(result);
+                if from_window { self.show_window() } else { self.show_panel() }
+            }
         }
 
         #[unsafe(method(stopServer:))]
@@ -227,7 +266,7 @@ define_class!(
         #[unsafe(method(stopAll:))]
         fn stop_all(&self, _: Option<&AnyObject>) {
             // La liste est figée avant la question : on n'arrête que ce qui a été montré.
-            let servers = self.ivars().servers.borrow().clone();
+            let servers = self.ivars().board.borrow().servers().to_vec();
             if self.confirm_stop_all(&servers) {
                 servers.into_iter().for_each(|s| self.stop(s));
             }
@@ -237,39 +276,96 @@ define_class!(
 
 impl Delegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(State::default());
+        let state = State { board: RefCell::new(Board::load()), ..State::default() };
+        let this = Self::alloc(mtm).set_ivars(state);
         // SAFETY: signature correcte de `-[NSObject init]`.
         unsafe { msg_send![super(this), init] }
     }
 
     fn row_view(&self, row: NSInteger) -> Option<Retained<NSView>> {
-        let state = self.ivars();
-        let servers = state.servers.borrow();
-        let row = usize::try_from(row).ok()?;
-        let Some(server) = servers.get(row) else {
-            let index = row - servers.len();
-            return Some(window::stopped_row(self, state.stopped.borrow().get(index)?, index));
-        };
-        let stopping = state.stopping.borrow().contains(&server.main.pid);
-        Some(window::row(self, server, stopping))
+        Some(window::row(self, self.ivars().rows.borrow().get(usize::try_from(row).ok()?)?))
     }
 
     fn window_open(&self) -> bool {
         self.ivars().window.get().is_some_and(|w| w.window.isVisible())
     }
 
-    /// Les serveurs en cours, puis ceux arrêtés depuis Vigie.
-    fn rows(&self) -> usize {
-        self.ivars().servers.borrow().len() + self.ivars().stopped.borrow().len()
+    fn start(&self, launch: Launch) {
+        std::thread::spawn(move || {
+            if let Err(message) = launch.start() {
+                on_main(move |app| {
+                    app.ivars().board.borrow_mut().start_failed(&launch);
+                    app.draw();
+                    app.alert(t("Lancement impossible", "Could not start"), &message);
+                });
+            }
+        });
     }
 
-    fn take_stopped(&self, sender: &NSButton) -> Option<Stopped> {
-        let index = sender.tag() as usize;
-        let mut stopped = self.ivars().stopped.borrow_mut();
-        let server = (index < stopped.len()).then(|| stopped.remove(index));
-        drop(stopped);
+    fn favorites_changed(&self, result: Result<(), String>) {
         self.draw();
-        server
+        if let Err(message) = result {
+            self.alert(t("Favoris inchangés", "Favorites unchanged"), &message);
+        }
+    }
+
+    /// Demande un dossier, puis la commande à y lancer.
+    fn ask_project(&self) -> Option<Launch> {
+        let mtm = self.mtm();
+        NSApplication::sharedApplication(mtm).activate();
+        let picker = NSOpenPanel::openPanel(mtm);
+        picker.setCanChooseDirectories(true);
+        picker.setCanChooseFiles(false);
+        picker.setMessage(Some(&NSString::from_str(t(
+            "Choisissez le dossier du projet à lancer.",
+            "Choose the folder of the project to start.",
+        ))));
+        picker.setPrompt(Some(&NSString::from_str(t("Choisir", "Choose"))));
+        if picker.runModal() != NSModalResponseOK {
+            return None;
+        }
+        self.ask_command(Path::new(&picker.URL()?.path()?.to_string()))
+    }
+
+    fn ask_command(&self, dir: &Path) -> Option<Launch> {
+        let mtm = self.mtm();
+        let command = NSComboBox::initWithFrame(
+            NSComboBox::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(320.0, 26.0)),
+        );
+        let found: Vec<String> = launch::suggestions(dir).iter().map(|c| c.join(" ")).collect();
+        for line in &found {
+            // SAFETY: une liste déroulante de textes accepte des NSString.
+            unsafe { command.addItemWithObjectValue(&NSString::from_str(line)) };
+        }
+        command.setStringValue(&NSString::from_str(found.first().map_or("", String::as_str)));
+        command.setPlaceholderString(Some(ns_string!("npm run dev")));
+        command.setAccessibilityLabel(Some(&NSString::from_str(t("Commande", "Command"))));
+
+        let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str(&match lang::french() {
+            true => format!("Avec quelle commande lancer « {name} » ?"),
+            false => format!("Which command starts “{name}”?"),
+        }));
+        alert.setInformativeText(&NSString::from_str(match found.is_empty() {
+            true => t(
+                "Vigie n'en a pas trouvé dans ce dossier. Écrivez celle que vous tapez dans le terminal.",
+                "Vigie found none in this folder. Type the one you use in the terminal.",
+            ),
+            false => t(
+                "Elle sera lancée dans ce dossier. Vous pouvez la modifier.",
+                "It will run in this folder. You can edit it.",
+            ),
+        }));
+        alert.setAccessoryView(Some(&command));
+        alert.addButtonWithTitle(&NSString::from_str(t("Ajouter aux favoris", "Add to favorites")));
+        alert
+            .addButtonWithTitle(&NSString::from_str(t("Annuler", "Cancel")))
+            .setKeyEquivalent(ns_string!("\u{1b}"));
+        alert.window().setInitialFirstResponder(Some(&command));
+        let chosen = alert.runModal() == NSAlertFirstButtonReturn;
+        chosen.then(|| Launch::parse(dir, &command.stringValue().to_string()))?
     }
 
     fn launch(&self) {
@@ -330,7 +426,7 @@ impl Delegate {
     }
 
     fn show_options(&self, view: &NSView) {
-        let menu = menu::options(self, !self.ivars().servers.borrow().is_empty(), self.window_open());
+        let menu = menu::options(self, !self.ivars().board.borrow().servers().is_empty(), self.window_open());
         let below = if view.isFlipped() { view.bounds().size.height + 4.0 } else { -4.0 };
         menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, below), Some(view));
     }
@@ -369,13 +465,8 @@ impl Delegate {
     /// Rescanne et ne redessine que si quelque chose a changé.
     fn refresh(&self) {
         let state = self.ivars();
-        let mut servers = scan::scan();
-        scan::steady_memory(&state.servers.borrow(), &mut servers);
-        state.stopping.borrow_mut().retain(|pid| servers.iter().any(|s| s.main.pid == *pid));
-        let changed = *state.servers.borrow() != servers;
-        if changed {
-            state.servers.replace(servers);
-        }
+        state.board.borrow_mut().update(scan::scan());
+        let changed = *state.rows.borrow() != state.board.borrow().rows();
         // Les durées affichées avancent d'une minute à la fois.
         if changed || state.drawn_minute.get() != now_secs() / 60 {
             self.draw();
@@ -385,13 +476,14 @@ impl Delegate {
     fn draw(&self) {
         let state = self.ivars();
         state.drawn_minute.set(now_secs() / 60);
-        let count = state.servers.borrow().len();
+        let count = state.board.borrow().servers().len();
+        state.rows.replace(state.board.borrow().rows());
         if let Some(button) = state.status_item.get().and_then(|i| i.button(self.mtm())) {
             let title = if count == 0 { String::new() } else { count.to_string() };
             button.setTitle(&NSString::from_str(&title));
         }
         // Aucun `borrow_mut` ici : la table relit l'état pendant `reload`.
-        let rows = self.rows();
+        let rows = state.rows.borrow().len();
         if let Some(window) = state.window.get() {
             window.reload(count, rows);
         }
@@ -402,35 +494,27 @@ impl Delegate {
 
     /// Retrouve le serveur visé par un bouton ou un élément de menu.
     fn target(&self, sender: &AnyObject) -> Option<(Server, Port)> {
-        // SAFETY: nos actions ne sont reliées qu'à des NSButton et NSMenuItem,
-        // qui ont tous deux `-tag`.
-        let tag: NSInteger = unsafe { msg_send![sender, tag] };
+        let tag = tag_of(sender);
         let (pid, number) = ((tag >> 16) as i32, (tag & 0xffff) as u16);
-        let servers = self.ivars().servers.borrow();
-        let server = servers.iter().find(|s| s.main.pid == pid)?;
+        let board = self.ivars().board.borrow();
+        let server = board.servers().iter().find(|s| s.main.pid == pid)?;
         let port = server.ports.iter().find(|p| p.number == number).or(server.ports.first())?;
         Some((server.clone(), port.clone()))
     }
 
     fn stop(&self, server: Server) {
-        let pid = server.main.pid;
-        if !self.ivars().stopping.borrow_mut().insert(pid) {
+        if !self.ivars().board.borrow_mut().stop_begins(&server) {
             return;
         }
         self.draw();
         std::thread::spawn(move || {
             let result = actions::stop(&server);
             on_main(move |app| {
-                app.ivars().stopping.borrow_mut().remove(&pid);
-                let error = match result {
-                    Ok(stopped) => {
-                        if let Some(stopped) = stopped {
-                            stopped.remember(&mut app.ivars().stopped.borrow_mut());
-                        }
-                        None
-                    }
-                    Err(message) => Some(message),
+                let (stopped, error) = match result {
+                    Ok(stopped) => (stopped, None),
+                    Err(message) => (None, Some(message)),
                 };
+                app.ivars().board.borrow_mut().stop_ends(&server, stopped);
                 app.refresh();
                 app.draw();
                 if let Some(message) = error {
@@ -488,6 +572,29 @@ pub fn run() {
 /// Un pid reste juste même si la liste a bougé entre l'affichage et le clic.
 pub fn tag(server: &Server, port: u16) -> NSInteger {
     ((server.main.pid as NSInteger) << 16) | port as NSInteger
+}
+
+/// Même chose pour un favori ou un serveur arrêté. Un pid décalé dépasse
+/// toujours 65535 : les deux sortes de `tag` ne se confondent pas.
+pub fn launch_tag(id: LaunchId) -> NSInteger {
+    match id {
+        LaunchId::Favorite(i) => i as NSInteger,
+        LaunchId::Stopped(i) => -1 - i as NSInteger,
+    }
+}
+
+fn launch_id(sender: &AnyObject) -> Option<LaunchId> {
+    match tag_of(sender) {
+        tag @ 0..=0xffff => Some(LaunchId::Favorite(tag as usize)),
+        tag if tag < 0 => Some(LaunchId::Stopped((-1 - tag) as usize)),
+        _ => None,
+    }
+}
+
+fn tag_of(sender: &AnyObject) -> NSInteger {
+    // SAFETY: nos actions ne sont reliées qu'à des NSButton et NSMenuItem,
+    // qui ont tous deux `-tag`.
+    unsafe { msg_send![sender, tag] }
 }
 
 fn copy(text: &str) {

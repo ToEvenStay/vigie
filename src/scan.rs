@@ -1,6 +1,7 @@
 //! Repère les serveurs de développement parmi les processus qui écoutent.
 
 use crate::lang;
+use crate::launch::Key;
 use crate::sys::{self, Listener, Pid, Proc};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
@@ -154,6 +155,11 @@ pub struct Server {
     pub web: bool,
     /// Mémoire du serveur, de son lanceur et de leurs enfants, en Mo.
     pub memory: u64,
+    /// Dossier et commande de `stop`.
+    pub launch_dir: PathBuf,
+    pub args: Vec<String>,
+    /// Le serveur puis tous ses lanceurs, même partagés : ce qui a pu le démarrer.
+    pub chain: Vec<Key>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,7 +228,7 @@ pub fn scan() -> Vec<Server> {
             let listeners = members.iter().flat_map(|m| candidates[m].listeners.iter().copied());
             let project = Project::find(&c.cwd, &home);
             let database = database(&c.exe);
-            let stop = stop_root(c, &procs, &groups, &home);
+            let Origin { stop, launch_dir, args, chain } = origin(c, &procs, &groups, &home);
             let tree = procs
                 .keys()
                 .filter(|&&pid| pid == stop.pid || ancestors(pid, &procs).any(|p| p.pid == stop.pid));
@@ -237,6 +243,9 @@ pub fn scan() -> Vec<Server> {
                 subdir: project.subdir,
                 branch: project.branch,
                 dir: c.cwd.clone(),
+                launch_dir,
+                args,
+                chain,
             }
         })
         .collect();
@@ -282,7 +291,7 @@ fn is_dev_server(path: &Path, args: &[String], cwd: &Path, home: &Path) -> bool 
     !sys::is_installed(path) && project_dir(cwd, home).is_some()
 }
 
-fn is_runtime(exe: &str) -> bool {
+pub fn is_runtime(exe: &str) -> bool {
     let exe = exe.to_lowercase();
     // Couvre `python3.13`, `ruby3.4`, `php8.5`…
     let base = exe.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
@@ -319,8 +328,12 @@ fn script(args: &[String]) -> Option<&str> {
     args.iter().skip(1).map(String::as_str).find(|a| !a.starts_with('-'))
 }
 
+pub fn known_framework(word: &str) -> Option<&'static str> {
+    FRAMEWORKS.iter().find(|(name, _)| *name == word).map(|(_, label)| *label)
+}
+
 fn framework(exe: &str, args: &[String]) -> String {
-    let lookup = |w: &str| FRAMEWORKS.iter().find(|(n, _)| *n == w).map(|(_, l)| (*l).to_owned());
+    let lookup = |w: &str| known_framework(w).map(str::to_owned);
     if let Some(found) = command_words(args).find_map(lookup) {
         return found;
     }
@@ -429,40 +442,51 @@ fn ancestors(pid: Pid, procs: &HashMap<Pid, Proc>) -> impl Iterator<Item = &Proc
     })
 }
 
+struct Origin {
+    stop: Proc,
+    launch_dir: PathBuf,
+    args: Vec<String>,
+    chain: Vec<Key>,
+}
+
 /// Remonte du serveur vers son lanceur (`npm run dev`, superviseur qui relance),
 /// sinon le serveur redémarrerait ou laisserait un lanceur orphelin.
 ///
 /// On s'arrête au premier processus inconnu : terminal, éditeur, agent de code.
 /// On s'arrête aussi si le lanceur porte un autre serveur (`turbo dev`), pour
 /// n'arrêter que celui qui est demandé.
-fn stop_root(
+fn origin(
     server: &Candidate,
     procs: &HashMap<Pid, Proc>,
     groups: &BTreeMap<Pid, Vec<Pid>>,
     home: &Path,
-) -> Proc {
-    let mut root = server.proc;
+) -> Origin {
+    let mut found = Origin {
+        stop: server.proc,
+        launch_dir: server.cwd.clone(),
+        args: server.args.clone(),
+        chain: vec![Key::new(&server.cwd, &server.args)],
+    };
+    let mut shared = false;
     let project = Project::top(&server.cwd, home);
     for parent in ancestors(server.proc.pid, procs) {
         let args = sys::args(parent.pid);
         let exe = sys::exe_path(parent.pid).map(|p| exe_name(&p)).unwrap_or_default();
-        let shared = groups
+        shared |= groups
             .keys()
             .any(|&other| other != server.proc.pid && ancestors(other, procs).any(|a| a.pid == parent.pid));
-        if shared {
-            break;
-        }
-        // Un `sh -c` n'est retenu que s'il est lui-même tenu par un lanceur.
-        if is_shell_wrapper(&exe, &args) {
-            continue;
-        }
         let cwd = sys::cwd(parent.pid).unwrap_or_default();
-        if !is_launcher(&exe, &args, &cwd, project.as_deref()) {
+        let wrapper = is_shell_wrapper(&exe, &args);
+        if !wrapper && !is_launcher(&exe, &args, &cwd, project.as_deref()) {
             break;
         }
-        root = *parent;
+        found.chain.push(Key::new(&cwd, &args));
+        // Un `sh -c` n'est retenu que s'il est lui-même tenu par un lanceur.
+        if !wrapper && !shared {
+            (found.stop, found.launch_dir, found.args) = (*parent, cwd, args);
+        }
     }
-    root
+    found
 }
 
 fn is_shell_wrapper(exe: &str, args: &[String]) -> bool {
@@ -494,10 +518,10 @@ fn is_launcher(exe: &str, args: &[String], cwd: &Path, project: Option<&Path>) -
     script.starts_with(project) && script.is_file()
 }
 
-struct Project {
-    name: String,
-    subdir: Option<String>,
-    branch: Option<String>,
+pub struct Project {
+    pub name: String,
+    pub subdir: Option<String>,
+    pub branch: Option<String>,
 }
 
 impl Project {
@@ -507,7 +531,7 @@ impl Project {
         git.map(Path::to_path_buf).or_else(|| project_dir(cwd, home))
     }
 
-    fn find(cwd: &Path, home: &Path) -> Project {
+    pub fn find(cwd: &Path, home: &Path) -> Project {
         let Some(top) = Project::top(cwd, home) else {
             return Project { name: file_name(cwd), subdir: None, branch: None };
         };
@@ -527,7 +551,7 @@ impl Project {
 
 /// Le dossier et ses parents, sans jamais sortir du dossier personnel ni
 /// l'inclure : un `package.json` oublié dans `~` n'est pas un projet.
-fn below_home<'a>(dir: &'a Path, home: &'a Path) -> impl Iterator<Item = &'a Path> {
+pub fn below_home<'a>(dir: &'a Path, home: &'a Path) -> impl Iterator<Item = &'a Path> {
     dir.ancestors().take_while(move |d| *d != home && d.parent().is_some())
 }
 

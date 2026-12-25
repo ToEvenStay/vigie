@@ -446,6 +446,11 @@ pub fn open(target: &OsStr) -> bool {
     result as usize > 32
 }
 
+/// Dossier où garder les favoris.
+pub fn data_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Vigie"))
+}
+
 /// Langue préférée, par exemple `fr-FR`.
 pub fn language() -> String {
     let (mut count, mut len) = (0, 512);

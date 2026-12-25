@@ -282,8 +282,9 @@ impl Owner {
     }
 }
 
-/// Lance une commande dans le terminal par défaut. Un fichier `.command` évite
-/// de demander le droit de piloter le Terminal ; il s'efface en démarrant.
+/// Lance une commande dans le terminal par défaut, sans le mettre au premier plan.
+/// Un fichier `.command` évite de demander le droit de piloter le Terminal ; il
+/// s'efface en démarrant.
 pub fn run_in_terminal(dir: &Path, command: &[String]) -> bool {
     use std::os::unix::fs::OpenOptionsExt;
     let unique = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
@@ -296,7 +297,7 @@ pub fn run_in_terminal(dir: &Path, command: &[String]) -> bool {
         .mode(0o700)
         .open(&file)
         .and_then(|mut f| std::io::Write::write_all(&mut f, script.as_bytes()));
-    written.is_ok() && open(file.as_os_str())
+    written.is_ok() && run_open(&["-g".as_ref(), file.as_os_str()])
 }
 
 fn terminal_script(dir: &Path, command: &[String]) -> String {
@@ -307,7 +308,16 @@ fn terminal_script(dir: &Path, command: &[String]) -> String {
 }
 
 pub fn open(target: &OsStr) -> bool {
-    std::process::Command::new("/usr/bin/open").arg(target).status().is_ok_and(|s| s.success())
+    run_open(&[target])
+}
+
+fn run_open(args: &[&OsStr]) -> bool {
+    std::process::Command::new("/usr/bin/open").args(args).status().is_ok_and(|s| s.success())
+}
+
+/// Dossier où garder les favoris.
+pub fn data_dir() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join("Library/Application Support/Vigie"))
 }
 
 /// Langue préférée, par exemple `fr-FR`.
