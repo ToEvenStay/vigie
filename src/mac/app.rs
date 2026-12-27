@@ -4,7 +4,7 @@ use crate::actions;
 use crate::board::{Board, LaunchId, Row};
 use crate::lang::{self, t};
 use crate::launch::{self, Launch};
-use crate::scan::{self, Port, Server, now_secs};
+use crate::scan::{self, Listening, Port, Server, now_secs};
 use crate::sys::Owner;
 use crate::{dock, login, menu, window};
 use dispatch2::DispatchQueue;
@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSCellImagePosition, NSComboBox, NSControlTextEditingDelegate, NSEventMask, NSEventModifierFlags,
     NSEventType, NSImage, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString,
     NSPopoverDelegate, NSStatusBar, NSStatusItem, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSVariableStatusItemLength, NSView, NSWindowDelegate,
+    NSTableViewDelegate, NSVariableStatusItemLength, NSView, NSWindowDelegate, NSWindowOcclusionState,
 };
 use objc2_foundation::{
     NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -29,8 +29,8 @@ use std::time::Duration;
 /// Page de Vigie, où trouver la dernière version.
 const WEBSITE: &str = "https://vigie.toevenstay.com";
 
-/// Intervalle entre deux scans, en secondes. L'ouverture du panneau en déclenche
-/// toujours un : l'intervalle long ne concerne que le compteur de l'icône.
+/// Intervalle entre deux regards, en secondes. L'ouverture du panneau déclenche
+/// toujours un scan : l'intervalle long ne concerne que le compteur de l'icône.
 const REFRESH_VISIBLE: f64 = 2.0;
 const REFRESH_HIDDEN: f64 = 10.0;
 
@@ -44,6 +44,8 @@ pub struct State {
     board: RefCell<Board>,
     /// Ce qui est affiché, tiré de `board`.
     rows: RefCell<Vec<Row>>,
+    /// Ce qui écoutait au dernier scan.
+    listening: RefCell<Listening>,
     status_item: OnceCell<Retained<NSStatusItem>>,
     window: OnceCell<window::Window>,
     panel: OnceCell<window::Panel>,
@@ -78,7 +80,7 @@ define_class!(
     unsafe impl NSPopoverDelegate for Delegate {
         #[unsafe(method(popoverDidClose:))]
         fn popover_did_close(&self, _: &NSNotification) {
-            if !self.window_open() {
+            if !self.window_seen() {
                 self.schedule(REFRESH_HIDDEN);
             }
         }
@@ -89,6 +91,17 @@ define_class!(
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _: &NSNotification) {
             self.schedule(REFRESH_HIDDEN);
+        }
+
+        /// Fenêtre recouverte, réduite, sur un autre bureau, ou de nouveau visible.
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn window_did_change_occlusion(&self, _: &NSNotification) {
+            if self.window_seen() {
+                self.refresh();
+                self.schedule(REFRESH_VISIBLE);
+            } else if !self.panel_open() {
+                self.schedule(REFRESH_HIDDEN);
+            }
         }
     }
 
@@ -121,7 +134,11 @@ define_class!(
     impl Delegate {
         #[unsafe(method(tick:))]
         fn tick(&self, _: &NSTimer) {
-            self.refresh();
+            let listening = scan::listening();
+            // Rien à l'écran : seul compte le nombre de serveurs.
+            if self.window_seen() || self.panel_open() || *self.ivars().listening.borrow() != listening {
+                self.update(listening);
+            }
         }
 
         #[unsafe(method(refreshNow:))]
@@ -288,6 +305,20 @@ impl Delegate {
 
     fn window_open(&self) -> bool {
         self.ivars().window.get().is_some_and(|w| w.window.isVisible())
+    }
+
+    /// Au moins une partie de la fenêtre est vraiment à l'écran.
+    fn window_seen(&self) -> bool {
+        self.window_open()
+            && self
+                .ivars()
+                .window
+                .get()
+                .is_some_and(|w| w.window.occlusionState().contains(NSWindowOcclusionState::Visible))
+    }
+
+    fn panel_open(&self) -> bool {
+        self.ivars().panel.get().is_some_and(|p| p.popover.isShown())
     }
 
     fn start(&self, launch: Launch) {
@@ -464,8 +495,13 @@ impl Delegate {
 
     /// Rescanne et ne redessine que si quelque chose a changé.
     fn refresh(&self) {
+        self.update(scan::listening());
+    }
+
+    fn update(&self, listening: Listening) {
         let state = self.ivars();
-        state.board.borrow_mut().update(scan::scan());
+        state.board.borrow_mut().update(scan::scan(&listening));
+        state.listening.replace(listening);
         let changed = *state.rows.borrow() != state.board.borrow().rows();
         // Les durées affichées avancent d'une minute à la fois.
         if changed || state.drawn_minute.get() != now_secs() / 60 {

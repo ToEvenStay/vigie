@@ -204,11 +204,26 @@ struct Candidate {
     listeners: Vec<Listener>,
 }
 
-pub fn scan() -> Vec<Server> {
+/// Qui écoute, et où. Bien moins coûteux qu'un scan : tant que rien n'y change,
+/// le nombre de serveurs ne change pas non plus.
+pub type Listening = Vec<(Pid, Listener)>;
+
+pub fn listening() -> Listening {
+    let mut found = sys::listening(may_be_server);
+    found.sort();
+    found.dedup();
+    found
+}
+
+pub fn scan(listening: &Listening) -> Vec<Server> {
     let home = std::env::home_dir().unwrap_or_default();
     let procs: HashMap<Pid, Proc> = sys::user_procs().into_iter().map(|p| (p.pid, p)).collect();
 
-    let candidates: HashMap<Pid, Candidate> = sys::listeners(procs.keys().copied())
+    let mut listeners: HashMap<Pid, Vec<Listener>> = HashMap::new();
+    for &(pid, listener) in listening {
+        listeners.entry(pid).or_default().push(listener);
+    }
+    let candidates: HashMap<Pid, Candidate> = listeners
         .into_iter()
         .filter_map(|(pid, listeners)| Some((pid, candidate(*procs.get(&pid)?, listeners, &home)?)))
         .collect();
@@ -270,25 +285,40 @@ pub fn steady_memory(old: &[Server], new: &mut [Server]) {
 
 fn candidate(proc: Proc, listeners: Vec<Listener>, home: &Path) -> Option<Candidate> {
     let path = sys::exe_path(proc.pid)?;
+    // Inutile de lire le reste d'un programme déjà écarté.
+    if !may_be_server(&path) {
+        return None;
+    }
     let cwd = sys::cwd(proc.pid)?;
     let args = sys::args(proc.pid);
     let exe = exe_name(&path);
     is_dev_server(&path, &args, &cwd, home).then_some(Candidate { proc, exe, args, cwd, listeners })
 }
 
-fn is_dev_server(path: &Path, args: &[String], cwd: &Path, home: &Path) -> bool {
+/// Premier tri, sur le seul chemin du programme.
+fn may_be_server(path: &Path) -> bool {
     let exe = exe_name(path);
     if database(&exe).is_some() {
         return true;
     }
-    if is_excluded(&exe, args) || sys::is_embedded(path) || sys::is_system_dir(cwd) {
+    !NOT_SERVERS.contains(&exe.as_str())
+        && !sys::is_embedded(path)
+        && (is_runtime(&exe) || !sys::is_installed(path))
+}
+
+fn is_dev_server(path: &Path, args: &[String], cwd: &Path, home: &Path) -> bool {
+    if !may_be_server(path) {
         return false;
     }
-    if is_runtime(&exe) {
+    let exe = exe_name(path);
+    if database(&exe).is_some() {
         return true;
     }
+    if is_excluded(&exe, args) || sys::is_system_dir(cwd) {
+        return false;
+    }
     // Binaire compilé (Rust, Go, Swift…) : seulement s'il tourne dans un projet.
-    !sys::is_installed(path) && project_dir(cwd, home).is_some()
+    is_runtime(&exe) || project_dir(cwd, home).is_some()
 }
 
 pub fn is_runtime(exe: &str) -> bool {

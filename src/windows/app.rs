@@ -6,7 +6,7 @@ use crate::board::{Board, LaunchId, Row, State as LaunchState};
 use crate::lang::{self, t};
 use crate::launch::{self, Launch};
 use crate::login;
-use crate::scan::{self, Port, Server, now_secs};
+use crate::scan::{self, Listening, Port, Server, now_secs};
 use crate::sys::{Owner, Pid, wide};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -48,8 +48,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 /// Page de Vigie, où trouver la dernière version.
 const WEBSITE: &str = "https://vigie.toevenstay.com";
 
-/// Intervalle entre deux scans, en millisecondes. L'ouverture du menu en
-/// déclenche toujours un : l'intervalle long ne concerne que l'info-bulle.
+/// Intervalle entre deux regards, en millisecondes. L'ouverture du menu déclenche
+/// toujours un scan : l'intervalle long ne concerne que l'info-bulle.
 const REFRESH_VISIBLE: u32 = 2_000;
 const REFRESH_HIDDEN: u32 = 10_000;
 
@@ -123,6 +123,9 @@ struct State {
     /// Ce qui est affiché, tiré de `board`. Les serveurs arrêtés hors favoris
     /// ne sont que dans le menu de l'icône.
     rows: RefCell<Vec<Row>>,
+    /// Ce qui écoutait au dernier scan.
+    listening: RefCell<Listening>,
+    minimized: Cell<bool>,
     /// Contrôles de la liste, recréés quand elle change.
     controls: RefCell<Vec<HWND>>,
     /// Textes en gris, dont les durées avancent chaque minute.
@@ -145,6 +148,8 @@ thread_local! {
         hwnd: Cell::new(null_mut()),
         board: RefCell::new(Board::load()),
         rows: RefCell::new(Vec::new()),
+        listening: RefCell::new(Vec::new()),
+        minimized: Cell::new(false),
         controls: RefCell::new(Vec::new()),
         infos: RefCell::new(Vec::new()),
         actions: RefCell::new(Vec::new()),
@@ -230,7 +235,7 @@ pub fn run() {
         // Ouverte avec la session, l'app reste discrète : l'icône suffit.
         if login::launched_at_login() {
             refresh();
-            SetTimer(hwnd, TIMER, REFRESH_HIDDEN, None);
+            schedule(REFRESH_HIDDEN);
         } else {
             show_window();
         }
@@ -251,7 +256,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     // de messages (menu, alerte) : `window_proc` serait rappelée.
     unsafe {
         match msg {
-            WM_TIMER => refresh(),
+            WM_TIMER => tick(),
             SHOW => show_window(),
             RUN => {
                 // SAFETY: seul `on_main` envoie RUN, avec un `Box` cédé ici.
@@ -265,7 +270,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             },
             WM_COMMAND => command(w & 0xffff, (w >> 16 & 0xffff) as u32),
             WM_CONTEXTMENU => show_row_menu((l & 0xffff) as i16 as i32, (l >> 16 & 0xffff) as i16 as i32),
-            WM_SIZE => rebuild(),
+            WM_SIZE => {
+                let minimized = w as u32 == SIZE_MINIMIZED;
+                if with(|s| s.minimized.replace(minimized)) != minimized {
+                    schedule(if minimized { REFRESH_HIDDEN } else { REFRESH_VISIBLE });
+                    if !minimized {
+                        refresh();
+                    }
+                }
+                rebuild();
+            }
             WM_VSCROLL => scroll_bar((w & 0xffff) as i32),
             WM_MOUSEWHEEL => {
                 let notches = (w >> 16 & 0xffff) as i16 as i32;
@@ -295,7 +309,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             // Fermer la fenêtre laisse l'icône dans la zone de notification.
             WM_CLOSE => {
                 ShowWindow(hwnd, SW_HIDE);
-                SetTimer(hwnd, TIMER, REFRESH_HIDDEN, None);
+                schedule(REFRESH_HIDDEN);
             }
             // L'installateur et la fin de session passent par là.
             WM_ENDSESSION if w != 0 => {
@@ -349,15 +363,36 @@ fn show_window() {
         let hwnd = hwnd();
         ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
         SetForegroundWindow(hwnd);
-        SetTimer(hwnd, TIMER, REFRESH_VISIBLE, None);
+        schedule(REFRESH_VISIBLE);
     }
     draw();
 }
 
+fn schedule(milliseconds: u32) {
+    // SAFETY: fenêtre valide. La marge laisse Windows regrouper nos réveils avec
+    // d'autres, pour la batterie.
+    unsafe { SetCoalescableTimer(hwnd(), TIMER, milliseconds, None, milliseconds / 4) };
+}
+
+fn tick() {
+    let listening = scan::listening();
+    // SAFETY: simples lectures de l'état de la fenêtre.
+    let seen = unsafe { IsWindowVisible(hwnd()) != 0 && IsIconic(hwnd()) == 0 };
+    // Rien à l'écran : seul compte le nombre de serveurs.
+    if seen || with(|s| *s.listening.borrow() != listening) {
+        update(listening);
+    }
+}
+
 /// Rescanne et ne redessine que si quelque chose a changé.
 fn refresh() {
-    let servers = scan::scan();
+    update(scan::listening());
+}
+
+fn update(listening: Listening) {
+    let servers = scan::scan(&listening);
     let (changed, minute) = with(|s| {
+        s.listening.replace(listening);
         s.board.borrow_mut().update(servers);
         let changed = *s.rows.borrow() != rows();
         (changed, s.drawn_minute.replace(now_secs() / 60) != now_secs() / 60)
