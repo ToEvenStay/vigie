@@ -274,6 +274,14 @@ Check 'tout lancer, ou un par un' (Wait-For 10 { (Buttons 'Start all') -and @(Bu
 Capture '9-un-par-un'
 Click (Buttons 'Remove duo from favorites')[0]
 Start-Sleep 1
+# Les terminaux ouverts par ces lancements ont gardé le clavier. Vigie relancée d'ici
+# peut le reprendre, comme après un vrai clic sur son icône.
+$process | Stop-Process -Force
+Start-Sleep 1
+Start-Process $exe
+Check 'Vigie relancée' (Wait-For 15 { (Window) -ne 0 -and [Win.Api]::IsWindowVisible((Window)) })
+$process = Get-Process vigie
+[void][Win.Api]::SetWindowPos((Window), [IntPtr]-1, 20, 20, 0, 0, 0x1)
 
 Get-Process python | Stop-Process -Force
 Start-Sleep 3
