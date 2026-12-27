@@ -20,6 +20,9 @@ pub struct Launch {
     pub subdir: Option<String>,
     pub dir: PathBuf,
     command: Vec<String>,
+    /// Les serveurs que cette commande lance ensemble (`turbo dev`), un par un.
+    /// Vide si elle n'en lance qu'un, ou tant qu'on ne les a pas vus tourner.
+    pub parts: Vec<Launch>,
 }
 
 /// Identifie une commande dans un dossier, quelle que soit la façon dont le
@@ -52,6 +55,7 @@ impl Launch {
             subdir: server.subdir.clone(),
             dir,
             command,
+            parts: Vec::new(),
         })
     }
 
@@ -62,20 +66,30 @@ impl Launch {
         let command = split(line)?;
         let project = Project::find(&dir, &std::env::home_dir().unwrap_or_default());
         let kind = guess_kind(&dir, &command);
-        Some(Launch { project: project.name, kind, subdir: project.subdir, dir, command })
+        Some(Launch { project: project.name, kind, subdir: project.subdir, dir, command, parts: Vec::new() })
     }
 
     pub fn key(&self) -> Key {
         Key::new(&self.dir, &self.command)
     }
 
-    /// `boutique · Vite`
+    /// `boutique · Vite · apps/web`
     pub fn name(&self) -> String {
-        join(&[&self.project, &self.kind])
+        if !self.parts.is_empty() {
+            return self.project.clone();
+        }
+        join(&[&self.project, &self.kind, self.subdir.as_deref().unwrap_or_default()])
     }
 
     /// `Vite · apps/web · pnpm run dev`
     pub fn details(&self) -> String {
+        if !self.parts.is_empty() {
+            let count = match self.parts.len() {
+                1 => t("1 serveur", "1 server").to_owned(),
+                n => format!("{n} {}", t("serveurs", "servers")),
+            };
+            return join(&[&count, &self.short_command()]);
+        }
         join(&[&self.kind, self.subdir.as_deref().unwrap_or_default(), &self.short_command()])
     }
 
@@ -106,13 +120,17 @@ impl Launch {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "project": self.project,
             "kind": self.kind,
             "subdir": self.subdir,
             "dir": self.dir.to_string_lossy(),
             "command": self.command,
-        })
+        });
+        if !self.parts.is_empty() {
+            value["parts"] = self.parts.iter().map(Launch::to_json).collect();
+        }
+        value
     }
 
     pub fn from_json(value: &Value) -> Option<Launch> {
@@ -124,6 +142,7 @@ impl Launch {
             subdir: text("subdir"),
             dir: text("dir")?.into(),
             command: command.collect::<Option<Vec<_>>>().filter(|c| !c.is_empty())?,
+            parts: value["parts"].as_array().into_iter().flatten().filter_map(Launch::from_json).collect(),
         })
     }
 }

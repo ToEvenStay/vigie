@@ -236,6 +236,45 @@ foreach ($name in 'boutique', 'vitrine') {
 }
 Check 'retirer des favoris' (-not (Buttons 'Start') -and (Get-Content $favorites -Raw).Trim() -eq '[]')
 
+# Un favori qui lance deux serveurs : une ligne chacun, à lancer et arrêter seul.
+$duo = New-Item -ItemType Directory -Force "$work\duo"
+git -C $duo init -q -b essai
+Set-Content "$duo\package.json" '{"scripts":{"dev":"node dev.js"}}'
+Set-Content "$duo\dev.js" 'for (const d of ["api", "web"]) require("child_process").spawn("npm run dev", {cwd: d, shell: true, stdio: "inherit"})'
+foreach ($part in @('api', 3301), @('web', 3302)) {
+    $dir = New-Item -ItemType Directory -Force "$duo\$($part[0])"
+    Set-Content "$dir\package.json" '{"scripts":{"dev":"node server.js"}}'
+    Set-Content "$dir\server.js" "require('http').createServer((q, r) => r.end('ok')).listen($($part[1]))"
+}
+$process | Stop-Process -Force
+Start-Sleep 1
+$favorite = @{ project = 'duo'; kind = ''; dir = "$duo"; command = @('npm', 'run', 'dev') }
+Set-Content $favorites "[$($favorite | ConvertTo-Json)]"
+Start-Process $exe
+Check 'favori à deux serveurs' (Wait-For 15 { Buttons 'Start' })
+$process = Get-Process vigie
+[void][Win.Api]::SetWindowPos((Window), [IntPtr]-1, 20, 20, 0, 0, 0x1)
+Click (Buttons 'Start')[0]
+Check 'lancer les deux' (Wait-For 40 { (Buttons 'localhost:3301') -and (Buttons 'localhost:3302') })
+Check 'chacun a sa ligne enregistrée' (Wait-For 10 { (Get-Content $favorites -Raw) -match '"parts"' })
+Start-Sleep 3
+$api, $web = (Buttons 'localhost:3301')[0].Top, (Buttons 'localhost:3302')[0].Top
+Click (Buttons 'Stop' | Where-Object Top -eq $api)[0]
+Check 'arrêter un seul des deux' (Wait-For 10 { -not (Listening 3301) -and (Buttons 'Start') })
+Check 'l''autre tourne encore' (Listening 3302)
+Capture '8-un-sur-deux'
+Click (Buttons 'Start')[0]
+Check 'relancer celui-là seul' (Wait-For 40 { Buttons 'localhost:3301' })
+foreach ($port in 3301, 3302) {
+    $top = (Buttons "localhost:$port")[0].Top
+    Click (Buttons 'Stop' | Where-Object Top -eq $top)[0]
+    Check "arrêter le port $port" (Wait-For 10 { -not (Listening $port) -and -not (Buttons "localhost:$port") })
+}
+Check 'tout lancer, ou un par un' (Wait-For 10 { (Buttons 'Start all') -and @(Buttons 'Start').Count -eq 2 })
+Capture '9-un-par-un'
+Click (Buttons 'Remove duo from favorites')[0]
+Start-Sleep 1
+
 Get-Process python | Stop-Process -Force
 Start-Sleep 3
 Capture '3-vide'

@@ -575,17 +575,20 @@ pub fn tag(server: &Server, port: u16) -> NSInteger {
 }
 
 /// Même chose pour un favori ou un serveur arrêté. Un pid décalé dépasse
-/// toujours 65535 : les deux sortes de `tag` ne se confondent pas.
+/// toujours 65535 : les deux sortes de `tag` ne se confondent pas. Un serveur d'un
+/// favori est sous -65535, un serveur arrêté juste sous zéro.
 pub fn launch_tag(id: LaunchId) -> NSInteger {
     match id {
         LaunchId::Favorite(i) => i as NSInteger,
         LaunchId::Stopped(i) => -1 - i as NSInteger,
+        LaunchId::Part(i, j) => -(((i as NSInteger + 1) << 16) | j as NSInteger),
     }
 }
 
 fn launch_id(sender: &AnyObject) -> Option<LaunchId> {
     match tag_of(sender) {
         tag @ 0..=0xffff => Some(LaunchId::Favorite(tag as usize)),
+        tag if tag < -0xffff => Some(LaunchId::Part((-tag >> 16) as usize - 1, (-tag & 0xffff) as usize)),
         tag if tag < 0 => Some(LaunchId::Stopped((-1 - tag) as usize)),
         _ => None,
     }

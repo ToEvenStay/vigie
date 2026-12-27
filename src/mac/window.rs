@@ -1,8 +1,9 @@
 //! La liste, un serveur par ligne, dans la fenêtre et dans le panneau de l'icône.
 
 use crate::app::{Delegate, launch_tag, tag};
-use crate::board::{LaunchId, Row, State};
+use crate::board::{LaunchId, Row, State, start_label};
 use crate::lang::{self, t};
+use crate::launch::Launch;
 use crate::menu;
 use crate::scan::Server;
 use objc2::rc::Retained;
@@ -312,7 +313,7 @@ pub fn row(delegate: &Delegate, content: &Row) -> Retained<NSView> {
     let menu = match content {
         Row::Server { stopping: true, .. } => None,
         Row::Server { server, .. } => Some(menu::server_menu(delegate, server, favorite)),
-        Row::Launch { id, state, .. } => Some(menu::launch_menu(delegate, *id, *state)),
+        Row::Launch { launch, id, state } => Some(menu::launch_menu(delegate, launch, *id, *state)),
     };
     // SAFETY: les éléments du menu visent `delegate`, qui vit autant que l'app.
     unsafe { row.setMenu(menu.as_deref()) };
@@ -324,7 +325,7 @@ pub fn row(delegate: &Delegate, content: &Row) -> Retained<NSView> {
             row.addView_inGravity(&wait, NSStackViewGravity::Trailing);
         }
         Row::Server { server, .. } => server_buttons(delegate, server, &row),
-        Row::Launch { id, state, .. } => launch_buttons(delegate, content.title(), *id, *state, &row),
+        Row::Launch { launch, id, state } => launch_buttons(delegate, launch, *id, *state, &row),
     }
     Retained::into_super(row)
 }
@@ -358,20 +359,17 @@ fn server_buttons(delegate: &Delegate, server: &Server, row: &NSStackView) {
 }
 
 /// Un favori arrêté, ou un serveur arrêté depuis Vigie.
-fn launch_buttons(delegate: &Delegate, name: &str, id: LaunchId, state: State, row: &NSStackView) {
+fn launch_buttons(delegate: &Delegate, launch: &Launch, id: LaunchId, state: State, row: &NSStackView) {
     let add = |view: &NSView| row.addView_inGravity(view, NSStackViewGravity::Trailing);
     let tag = launch_tag(id);
     if state == State::Starting {
         return add(&label(t("Démarrage…", "Starting…"), 12.0, false, delegate.mtm()));
     }
-    let start = match id {
-        LaunchId::Favorite(_) => t("Lancer", "Start"),
-        LaunchId::Stopped(_) => t("Relancer", "Restart"),
-    };
+    let name = &launch.project;
     if matches!(id, LaunchId::Stopped(_)) {
         add(&named_button(delegate, t("Retirer", "Remove"), name, sel!(forget:), tag));
     }
-    add(&named_button(delegate, start, name, sel!(startLaunch:), tag));
+    add(&named_button(delegate, start_label(id, launch), name, sel!(startLaunch:), tag));
 }
 
 /// Un lecteur d'écran annonce aussi à quel projet se rapporte le bouton.

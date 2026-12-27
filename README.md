@@ -37,7 +37,9 @@ if SmartScreen steps in, click "More info", then "Run anyway".
 - **Start**: click the star of a server to keep it at the top of the list, running or
   not, and start it again in one click. Or add a project folder: Vigie finds its usual
   command (`package.json` scripts, Django, Rails, Cargo…), which you can edit on macOS.
-  It runs in that folder, in a terminal, where you can read its output.
+  It runs in that folder, in a terminal, where you can read its output. If that command
+  starts several servers (`turbo dev`), each one gets its own line once they have run
+  together, to start and stop it on its own.
 - **Restart**: a server stopped from Vigie can be restarted with the same
   command, in a new terminal. Variables set by hand are not kept.
 - **Out of the way**: on macOS, click the icon for the full list, right-click it for the
