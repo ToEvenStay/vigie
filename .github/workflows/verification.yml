@@ -21,6 +21,13 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D warnings
+      - run: ./paquet/creer-app.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vigie-mac
+          path: |
+            dist/Vigie.dmg
+            dist/Vigie.dmg.sha256
 
   windows:
     runs-on: windows-2025
@@ -43,3 +50,26 @@ jobs:
             dist/Vigie-Setup.exe
             dist/Vigie-Setup.exe.sha256
             dist/captures
+
+  # Une étiquette `v1.4.0` prépare la version en brouillon, à relire puis publier.
+  brouillon:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - run: gh run download ${{ github.run_id }} --dir fichiers
+      - run: |
+          cd fichiers
+          (cd vigie-mac && sha256sum -c Vigie.dmg.sha256)
+          (cd vigie-windows && sha256sum -c Vigie-Setup.exe.sha256)
+          gh release create "$TAG" --verify-tag --draft --title "Vigie ${TAG#v}" \
+            vigie-mac/Vigie.dmg vigie-mac/Vigie.dmg.sha256 \
+            vigie-windows/Vigie-Setup.exe vigie-windows/Vigie-Setup.exe.sha256
