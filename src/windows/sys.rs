@@ -201,28 +201,19 @@ pub fn user_procs() -> Vec<Proc> {
     procs
 }
 
-/// Ports TCP sur lesquels écoutent ces processus.
-pub fn listeners(pids: impl Iterator<Item = Pid>) -> HashMap<Pid, Vec<Listener>> {
-    let mut found: HashMap<Pid, Vec<Listener>> = pids.map(|pid| (pid, Vec::new())).collect();
-    let mut add = |pid: u32, port: u32, addr: IpAddr| {
-        // Le port est en ordre réseau dans les deux premiers octets.
-        let port = u16::from_be(port as u16);
-        if let Some(list) = found.get_mut(&(pid as Pid)) {
-            list.push(Listener { port, addr });
-        }
-    };
-    for row in tcp_table::<MIB_TCPROW_OWNER_PID>(AF_INET as u32) {
-        add(row.dwOwningPid, row.dwLocalPort, Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes()).into());
-    }
-    for row in tcp_table::<MIB_TCP6ROW_OWNER_PID>(AF_INET6 as u32) {
-        add(row.dwOwningPid, row.dwLocalPort, Ipv6Addr::from(row.ucLocalAddr).into());
-    }
-    found.retain(|_, list| !list.is_empty());
-    for list in found.values_mut() {
-        list.sort();
-        list.dedup();
-    }
-    found
+/// Ports TCP en écoute, tous programmes confondus : Windows les donne d'un coup,
+/// alors que trier avec `_keep` obligerait à ouvrir chaque processus.
+pub fn listening(_keep: fn(&Path) -> bool) -> Vec<(Pid, Listener)> {
+    // Le port est en ordre réseau dans les deux premiers octets.
+    let on =
+        |pid: u32, port: u32, addr: IpAddr| (pid as Pid, Listener { port: u16::from_be(port as u16), addr });
+    let v4 = tcp_table::<MIB_TCPROW_OWNER_PID>(AF_INET as u32).into_iter().map(|row| {
+        on(row.dwOwningPid, row.dwLocalPort, Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes()).into())
+    });
+    let v6 = tcp_table::<MIB_TCP6ROW_OWNER_PID>(AF_INET6 as u32)
+        .into_iter()
+        .map(|row| on(row.dwOwningPid, row.dwLocalPort, Ipv6Addr::from(row.ucLocalAddr).into()));
+    v4.chain(v6).collect()
 }
 
 /// Table des ports en écoute : un nombre de lignes, puis les lignes.
@@ -518,10 +509,13 @@ mod tests {
     fn voit_ses_propres_ports() {
         let v4 = TcpListener::bind("127.0.0.1:0").unwrap();
         let v6 = TcpListener::bind("[::1]:0").unwrap();
-        let found = &listeners([own_pid()].into_iter())[&own_pid()];
+        let found = listening(|_| true);
         for l in [&v4, &v6] {
             let a = l.local_addr().unwrap();
-            assert!(found.contains(&Listener { port: a.port(), addr: a.ip() }), "{a} dans {found:?}");
+            assert!(
+                found.contains(&(own_pid(), Listener { port: a.port(), addr: a.ip() })),
+                "{a} dans {found:?}"
+            );
         }
     }
 
