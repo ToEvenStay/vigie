@@ -1,8 +1,9 @@
 //! Menus : options, actions d'un serveur, et menu principal de l'application.
 
 use crate::app::{Delegate, launch_tag, tag};
-use crate::board::{LaunchId, State};
+use crate::board::{LaunchId, State, start_label};
 use crate::lang::t;
+use crate::launch::Launch;
 use crate::scan::Server;
 use crate::sys::Owner;
 use crate::{dock, login};
@@ -76,7 +77,7 @@ pub fn server_menu(target: &Delegate, server: &Server, favorite: bool) -> Retain
 }
 
 /// Clic droit sur un favori ou un serveur arrêté.
-pub fn launch_menu(target: &Delegate, id: LaunchId, state: State) -> Retained<NSMenu> {
+pub fn launch_menu(target: &Delegate, launch: &Launch, id: LaunchId, state: State) -> Retained<NSMenu> {
     let mtm = target.mtm();
     let menu = NSMenu::new(mtm);
     let add = |title: &str, selector: Sel| {
@@ -85,11 +86,11 @@ pub fn launch_menu(target: &Delegate, id: LaunchId, state: State) -> Retained<NS
         menu.addItem(&item);
     };
     if state != State::Starting {
-        add(t("Lancer", "Start"), sel!(startLaunch:));
+        add(start_label(id, launch), sel!(startLaunch:));
     }
     add(t("Ouvrir le dossier", "Open folder"), sel!(openLaunchFolder:));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add(favorite_title(matches!(id, LaunchId::Favorite(_))), sel!(toggleFavorite:));
+    add(favorite_title(!matches!(id, LaunchId::Stopped(_))), sel!(toggleFavorite:));
     if matches!(id, LaunchId::Stopped(_)) {
         add(t("Retirer de la liste", "Remove from the list"), sel!(forget:));
     }
