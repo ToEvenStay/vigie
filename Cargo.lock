@@ -302,7 +302,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vigie"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "dispatch2",
  "libc",
