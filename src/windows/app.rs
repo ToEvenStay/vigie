@@ -2,7 +2,7 @@
 //! contrôles du système pour garder le clavier et les lecteurs d'écran.
 
 use crate::actions;
-use crate::board::{Board, LaunchId, Row, State as LaunchState};
+use crate::board::{Board, LaunchId, Row, State as LaunchState, start_label};
 use crate::lang::{self, t};
 use crate::launch::{self, Launch};
 use crate::login;
@@ -112,6 +112,8 @@ impl Action {
             Action::Favorite(s) => (5, s.main.pid, 0),
             Action::FavoriteLaunch(LaunchId::Favorite(i)) => (6, *i as Pid, 0),
             Action::Start(LaunchId::Favorite(i)) => (7, *i as Pid, 0),
+            Action::FavoriteLaunch(LaunchId::Part(i, j)) => (8, *i as Pid, *j as u16),
+            Action::Start(LaunchId::Part(i, j)) => (9, *i as Pid, *j as u16),
             _ => (0, 0, 0),
         }
     }
@@ -526,11 +528,11 @@ fn row(content: &Row, y: i32, width: i32) {
     // Créés de gauche à droite pour l'ordre de Tab, donc placés d'abord.
     let mut controls: Vec<([i32; 4], String, Option<Action>)> = Vec::new();
     let mut wait = None;
-    if let Row::Launch { id, state, .. } = content {
+    if let Row::Launch { launch, id, state } = content {
         if *state == LaunchState::Starting {
             wait = Some(t("Démarrage…", "Starting…"));
         } else {
-            let start = t("Lancer", "Start");
+            let start = start_label(*id, launch);
             controls.push((place(button_width(start)), start.into(), Some(Action::Start(*id))));
         }
     } else if let Row::Server { stopping: true, .. } = content {
@@ -1018,10 +1020,7 @@ fn show_menu(x: i32, y: i32) {
             if let Row::Launch { launch, id, state } = content
                 && *state != LaunchState::Starting
             {
-                let verb = match id {
-                    LaunchId::Favorite(_) => t("Lancer", "Start"),
-                    LaunchId::Stopped(_) => t("Relancer", "Restart"),
-                };
+                let verb = start_label(*id, launch);
                 add(menu, &format!("{verb} {}", launch.name()), Action::Start(*id), &mut actions);
             }
         }
@@ -1105,7 +1104,7 @@ unsafe fn launch_menu(launch: Launch, id: LaunchId, state: LaunchState, actions:
     unsafe {
         let menu = CreatePopupMenu();
         if state != LaunchState::Starting {
-            add(menu, t("Lancer", "Start"), Action::Start(id), actions);
+            add(menu, start_label(id, &launch), Action::Start(id), actions);
         }
         add(menu, t("Ouvrir le dossier", "Open folder"), Action::LaunchFolder(launch.dir), actions);
         separator(menu);

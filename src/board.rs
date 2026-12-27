@@ -22,11 +22,25 @@ pub enum Row {
     Launch { launch: Launch, id: LaunchId, state: State },
 }
 
+/// Un favori, et au besoin un de ses serveurs quand il en lance plusieurs.
+type Place = (usize, Option<usize>);
+
 /// Désigne un favori ou un serveur arrêté, par sa place dans sa liste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchId {
     Favorite(usize),
+    /// Un des serveurs d'un favori qui en lance plusieurs.
+    Part(usize, usize),
     Stopped(usize),
+}
+
+/// Texte du bouton qui lance cette ligne.
+pub fn start_label(id: LaunchId, launch: &Launch) -> &'static str {
+    match id {
+        LaunchId::Favorite(_) if !launch.parts.is_empty() => t("Tout lancer", "Start all"),
+        LaunchId::Favorite(_) | LaunchId::Part(..) => t("Lancer", "Start"),
+        LaunchId::Stopped(_) => t("Relancer", "Restart"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +74,11 @@ impl Row {
     }
 
     pub fn is_favorite(&self) -> bool {
-        matches!(self, Row::Server { favorite: true, .. } | Row::Launch { id: LaunchId::Favorite(_), .. })
+        matches!(
+            self,
+            Row::Server { favorite: true, .. }
+                | Row::Launch { id: LaunchId::Favorite(_) | LaunchId::Part(..), .. }
+        )
     }
 
     /// Texte du bouton étoile, qui n'a sinon qu'un dessin.
@@ -111,16 +129,18 @@ impl Board {
         scan::steady_memory(&self.servers, &mut servers);
         self.servers = servers;
 
+        let mut learned = self.learn_parts();
         let owners = self.owners();
-        let running = |key: &Key| owners.iter().flatten().any(|&i| self.favorites[i].key() == *key);
-        let started: Vec<Key> = self.starting.iter().map(|s| s.0.clone()).filter(running).collect();
-        self.starting.retain(|(key, _)| !started.contains(key));
+        let mut starting = std::mem::take(&mut self.starting);
+        starting.retain(|(key, at)| !self.started(key, *at, &owners));
+        self.starting = starting;
 
         // Un projet ajouté avant d'avoir tourné : son serveur dit enfin ce qu'il est.
-        let mut learned = false;
         for (server, owner) in self.servers.iter().zip(&owners) {
-            if let Some(favorite) = owner.map(|i| &mut self.favorites[i]).filter(|f| f.kind.is_empty()) {
-                favorite.kind = server.kind.clone();
+            if let Some((i, None)) = *owner
+                && self.favorites[i].kind.is_empty()
+            {
+                self.favorites[i].kind = server.kind.clone();
                 learned = true;
             }
         }
@@ -130,29 +150,111 @@ impl Board {
         }
     }
 
-    /// Pour chaque serveur, le favori qui lui correspond.
-    fn owners(&self) -> Vec<Option<usize>> {
-        let keys: Vec<Key> = self.favorites.iter().map(Launch::key).collect();
-        let mut owners: Vec<Option<usize>> = self
-            .servers
-            .iter()
-            .map(|s| s.chain.iter().find_map(|k| keys.iter().position(|key| key == k)))
-            .collect();
-        // Même projet lancé par une autre commande : c'est lui, s'il n'y a pas de doute possible.
-        for (i, favorite) in self.favorites.iter().enumerate().filter(|(_, f)| !f.kind.is_empty()) {
-            let same = |f: &Launch| f.kind == favorite.kind && f.dir == favorite.dir;
-            if owners.contains(&Some(i)) || self.favorites.iter().filter(|f| same(f)).count() > 1 {
+    /// Vrai quand il n'y a plus rien à attendre de ce lancement.
+    fn started(&self, key: &Key, at: Instant, owners: &[Option<Place>]) -> bool {
+        let runs = |place: Place| owners.contains(&Some(place));
+        self.places().any(|(place, launch)| {
+            let (i, part) = place;
+            if launch.key() != *key {
+                return false;
+            }
+            if part.is_some() || launch.parts.is_empty() {
+                return runs(place);
+            }
+            // Ses serveurs arrivent l'un après l'autre.
+            let any = owners.iter().flatten().any(|o| o.0 == i);
+            any && (at.elapsed() >= START_LIMIT || (0..launch.parts.len()).all(|j| runs((i, Some(j)))))
+        })
+    }
+
+    /// Retient les serveurs d'un favori qui en lance plusieurs, pour que chacun
+    /// garde sa ligne et puisse être lancé seul. Vrai si quelque chose a changé.
+    fn learn_parts(&mut self) -> bool {
+        let owners = self.owners();
+        let mut found = Vec::new();
+        for (server, owner) in self.servers.iter().zip(&owners) {
+            let Some((i, None)) = *owner else {
+                continue;
+            };
+            let favorite = &self.favorites[i];
+            let key = favorite.key();
+            let Some(shared) = server.chain.iter().position(|k| *k == key) else {
+                continue;
+            };
+            let several = self.servers.iter().filter(|s| s.chain.contains(&key)).count() > 1;
+            if !several && favorite.parts.is_empty() {
                 continue;
             }
-            let here = |s: &Server| s.kind == favorite.kind && s.chain.iter().any(|k| k.dir == keys[i].dir);
+            // Sa propre commande est sous le lanceur commun, sinon elle relancerait tout.
+            let own = Launch::of(server).filter(|own| {
+                let own_key = own.key();
+                let place = server.chain.iter().position(|k| *k == own_key);
+                own_key != key && place.map_or(own.dir != favorite.dir, |p| p < shared)
+            });
+            found.extend(own.map(|own| (i, own)));
+        }
+        let mut changed = false;
+        for (i, own) in found {
+            let parts = &mut self.favorites[i].parts;
+            if parts.iter().any(|p| p.key() == own.key()) {
+                continue;
+            }
+            // Même outil au même endroit, mais éteint : sa commande a changé depuis.
+            let runs = |j: usize| owners.contains(&Some((i, Some(j))));
+            let old =
+                (0..parts.len()).find(|&j| !runs(j) && parts[j].kind == own.kind && parts[j].dir == own.dir);
+            match old {
+                Some(j) => parts[j] = own,
+                None => parts.push(own),
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Les favoris, puis les serveurs de ceux qui en lancent plusieurs.
+    fn places(&self) -> impl Iterator<Item = (Place, &Launch)> {
+        let favorites = self.favorites.iter().enumerate();
+        let parts = favorites
+            .clone()
+            .flat_map(|(i, f)| f.parts.iter().enumerate().map(move |(j, part)| ((i, Some(j)), part)));
+        favorites.map(|(i, f)| ((i, None), f)).chain(parts)
+    }
+
+    /// Pour chaque serveur, le favori qui lui correspond.
+    fn owners(&self) -> Vec<Option<Place>> {
+        let places: Vec<(Place, &Launch, Key)> = self.places().map(|(p, l)| (p, l, l.key())).collect();
+        let mut owners: Vec<Option<Place>> = self
+            .servers
+            .iter()
+            .map(|s| s.chain.iter().find_map(|k| places.iter().find(|p| p.2 == *k)).map(|p| p.0))
+            .collect();
+        // Même projet lancé par une autre commande : c'est lui, s'il n'y a pas de doute possible.
+        let single = |l: &Launch| !l.kind.is_empty() && l.parts.is_empty();
+        for (place, launch, key) in places.iter().filter(|p| single(p.1)) {
+            let same = |l: &Launch| single(l) && l.kind == launch.kind && l.dir == launch.dir;
+            if owners.contains(&Some(*place)) || places.iter().filter(|p| same(p.1)).count() > 1 {
+                continue;
+            }
+            let here = |s: &Server| s.kind == launch.kind && s.chain.iter().any(|k| k.dir == key.dir);
             let mut found = (0..self.servers.len()).filter(|&s| here(&self.servers[s]));
             if let (Some(only), None) = (found.next(), found.next())
                 && owners[only].is_none()
             {
-                owners[only] = Some(i);
+                owners[only] = Some(*place);
             }
         }
         owners
+    }
+
+    fn state(&self, launch: &Launch) -> State {
+        let started = self.starting.iter().find(|(key, _)| *key == launch.key());
+        started.map_or(
+            State::Stopped,
+            |(_, at)| {
+                if at.elapsed() < START_LIMIT { State::Starting } else { State::Late }
+            },
+        )
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -162,27 +264,33 @@ impl Board {
             stopping: self.stopping.contains_key(&self.servers[i].main.pid),
             server: self.servers[i].clone(),
         };
-        let owned = |by: Option<usize>| {
+        let owned = |by: Option<Place>| {
             let owners = &owners;
             (0..owners.len()).filter(move |&i| owners[i] == by)
         };
         let mut rows = Vec::new();
         for (i, launch) in self.favorites.iter().enumerate() {
-            let before = rows.len();
-            rows.extend(owned(Some(i)).map(server));
-            if rows.len() == before {
-                let started = self.starting.iter().find(|(key, _)| *key == launch.key());
-                let state = started.map_or(State::Stopped, |(_, at)| {
-                    if at.elapsed() < START_LIMIT { State::Starting } else { State::Late }
-                });
+            let state = self.state(launch);
+            // La commande commune relancerait aussi ceux qui tournent déjà.
+            let running = owners.iter().flatten().any(|o| o.0 == i);
+            if !running && !launch.parts.iter().any(|p| self.state(p) == State::Starting) {
                 rows.push(Row::Launch { launch: launch.clone(), id: LaunchId::Favorite(i), state });
             }
+            for (j, part) in launch.parts.iter().enumerate() {
+                let before = rows.len();
+                rows.extend(owned(Some((i, Some(j)))).map(server));
+                if rows.len() == before {
+                    let state = if state == State::Starting { state } else { self.state(part) };
+                    rows.push(Row::Launch { launch: part.clone(), id: LaunchId::Part(i, j), state });
+                }
+            }
+            rows.extend(owned(Some((i, None))).map(server));
         }
         rows.extend(owned(None).map(server));
         for (i, launch) in self.stopped.iter().enumerate() {
             let key = launch.key();
             // Relancé depuis, ou devenu favori : il est déjà plus haut.
-            let shown = self.favorites.iter().any(|f| f.key() == key)
+            let shown = self.places().any(|(_, l)| l.key() == key)
                 || self.servers.iter().any(|s| s.chain.contains(&key));
             if !shown {
                 let (launch, id) = (launch.clone(), LaunchId::Stopped(i));
@@ -195,6 +303,7 @@ impl Board {
     pub fn launch(&self, id: LaunchId) -> Option<&Launch> {
         match id {
             LaunchId::Favorite(i) => self.favorites.get(i),
+            LaunchId::Part(i, j) => self.favorites.get(i)?.parts.get(j),
             LaunchId::Stopped(i) => self.stopped.get(i),
         }
     }
@@ -221,11 +330,12 @@ impl Board {
         self.starting.retain(|(k, _)| *k != key);
     }
 
-    /// Ajoute ou retire l'étoile d'un serveur en marche.
+    /// Ajoute ou retire l'étoile d'un serveur en marche. Lancé avec d'autres par
+    /// un favori, c'est ce favori entier qui est retiré.
     pub fn toggle_server(&mut self, server: &Server) -> Result<(), String> {
         let owners = self.owners();
         let place = self.servers.iter().position(|s| s.main == server.main);
-        if let Some(i) = place.and_then(|p| owners[p]) {
+        if let Some((i, _)) = place.and_then(|p| owners[p]) {
             self.favorites.remove(i);
             return self.save();
         }
@@ -248,6 +358,11 @@ impl Board {
                 self.remember(launch);
                 self.save()
             }
+            LaunchId::Part(i, j) if self.launch(id).is_some() => {
+                let launch = self.favorites[i].parts.remove(j);
+                self.remember(launch);
+                self.save()
+            }
             LaunchId::Stopped(i) if i < self.stopped.len() => {
                 let launch = self.stopped.remove(i);
                 self.add(launch)
@@ -260,6 +375,9 @@ impl Board {
         if self.favorites.iter().any(|f| f.key() == launch.key()) {
             return Ok(());
         }
+        // Il a désormais sa propre ligne.
+        let key = launch.key();
+        self.favorites.iter_mut().for_each(|f| f.parts.retain(|p| p.key() != key));
         self.favorites.push(launch);
         self.save()
     }
@@ -281,7 +399,13 @@ impl Board {
         }
         let owners = self.owners();
         let place = self.servers.iter().position(|s| s.main == server.main);
-        self.stopping.insert(server.main.pid, place.is_some_and(|p| owners[p].is_some()));
+        let owner = place.and_then(|p| owners[p]);
+        self.stopping.insert(server.main.pid, owner.is_some());
+        if let Some((i, _)) = owner {
+            // Arrêté pendant que les autres démarrent : on ne l'attend plus.
+            let key = self.favorites[i].key();
+            self.starting.retain(|(k, _)| *k != key);
+        }
         true
     }
 
@@ -367,7 +491,7 @@ mod tests {
                 format!("{}{}", if *favorite { "*" } else { "" }, server.main.pid)
             }
             Row::Launch { launch, id, state } => {
-                let star = if matches!(id, LaunchId::Favorite(_)) { "*" } else { "" };
+                let star = if matches!(id, LaunchId::Stopped(_)) { "" } else { "*" };
                 format!("{star}{} {state:?}", launch.project)
             }
         };
@@ -440,6 +564,61 @@ mod tests {
         board.add(favorite).unwrap();
         board.update(vec![server(7, "/a", "Vite", "pnpm dev")]);
         assert_eq!(board.favorites[0].kind, "Vite");
+    }
+
+    #[test]
+    fn un_favori_montre_ses_serveurs_un_par_un() {
+        let mut board = Board::default();
+        let all = Launch::of(&server(1, "/a", "", "turbo dev")).unwrap();
+        board.add(all.clone()).unwrap();
+        let part = |pid, dir, kind| {
+            let mut s = server(pid, dir, kind, "pnpm run dev");
+            s.chain.push(all.key());
+            s
+        };
+        let (x, y) = (part(5, "/a/x", "Vite"), part(6, "/a/y", "Astro"));
+        // Le premier arrivé semble seul : son lanceur n'est pas encore partagé.
+        let mut alone = x.clone();
+        (alone.launch_dir, alone.args) = ("/a".into(), args("turbo dev"));
+        board.update(vec![alone]);
+        assert_eq!(shown(&board), ["*5"]);
+        board.update(vec![x.clone(), y.clone()]);
+        assert_eq!(shown(&board), ["*5", "*6"]);
+
+        // Chacun garde sa ligne une fois arrêté, et repart seul.
+        board.stop_begins(&x);
+        board.stop_ends(&x, Launch::of(&x));
+        board.update(vec![y.clone()]);
+        assert_eq!(shown(&board), ["*a/x Stopped", "*6"]);
+        assert_eq!(board.start(LaunchId::Part(0, 0)).unwrap().dir, Path::new("/a/x"));
+        assert_eq!(shown(&board), ["*a/x Starting", "*6"]);
+        let x = server(7, "/a/x", "Vite", "pnpm run dev");
+        board.update(vec![y, x]);
+        assert_eq!(shown(&board), ["*7", "*6"]);
+
+        // Tout est arrêté : tout lancer, ou un seul.
+        board.update(vec![]);
+        assert_eq!(shown(&board), ["*a Stopped", "*a/x Stopped", "*a/y Stopped"]);
+        assert_eq!(Launch::from_json(&board.favorites[0].to_json()).as_ref(), Some(&board.favorites[0]));
+        assert!(board.start(LaunchId::Favorite(0)).is_some());
+        board.update(vec![part(8, "/a/x", "Vite")]);
+        assert_eq!(shown(&board), ["*8", "*a/y Starting"]);
+        board.update(vec![part(8, "/a/x", "Vite"), part(9, "/a/y", "Astro")]);
+        assert!(board.starting.is_empty());
+
+        // Une commande modifiée remplace l'ancienne.
+        let mut changed = server(10, "/a/y", "Astro", "pnpm run dev --port 4000");
+        changed.chain.push(all.key());
+        board.update(vec![part(8, "/a/x", "Vite"), changed]);
+        assert_eq!(shown(&board), ["*8", "*10"]);
+
+        // Retirer un serveur arrêté laisse les autres en favori.
+        board.update(vec![]);
+        board.toggle_launch(LaunchId::Part(0, 1)).unwrap();
+        assert_eq!(shown(&board), ["*a Stopped", "*a/x Stopped", "a/y Stopped"]);
+        board.toggle_launch(LaunchId::Stopped(0)).unwrap();
+        assert_eq!(shown(&board), ["*a Stopped", "*a/x Stopped", "*a/y Stopped"]);
+        assert_eq!(board.favorites.len(), 2);
     }
 
     #[test]
