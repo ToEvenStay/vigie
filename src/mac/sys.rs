@@ -4,6 +4,7 @@
 use libc::{c_int, c_void, pid_t};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::NSLocale;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
@@ -48,10 +49,15 @@ pub struct Listener {
 }
 
 pub fn proc_info(pid: pid_t) -> Option<Proc> {
-    Some(proc_and_owner(pid)?.0)
+    Some(proc_of(&bsd_info(pid)?))
 }
 
-fn proc_and_owner(pid: pid_t) -> Option<(Proc, u32)> {
+fn proc_of(info: &libc::proc_bsdinfo) -> Proc {
+    let started_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+    Proc { pid: info.pbi_pid as pid_t, ppid: info.pbi_ppid as pid_t, started_us }
+}
+
+fn bsd_info(pid: pid_t) -> Option<libc::proc_bsdinfo> {
     const SIZE: c_int = size_of::<libc::proc_bsdinfo>() as c_int;
     // SAFETY: `proc_bsdinfo` est une structure C sans invariant, et la taille
     // passée est celle du tampon.
@@ -62,9 +68,7 @@ fn proc_and_owner(pid: pid_t) -> Option<(Proc, u32)> {
         (n, info)
     };
     // Un zombie n'attend plus que d'être ramassé par son parent : il est mort.
-    let started_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
-    let proc = Proc { pid, ppid: info.pbi_ppid as pid_t, started_us };
-    (n == SIZE && info.pbi_status != libc::SZOMB).then_some((proc, info.pbi_uid))
+    (n == SIZE && info.pbi_status != libc::SZOMB).then_some(info)
 }
 
 pub fn own_pid() -> Pid {
@@ -73,6 +77,10 @@ pub fn own_pid() -> Pid {
 
 /// Tous les processus de l'utilisateur courant.
 pub fn user_procs() -> Vec<Proc> {
+    user_infos().map(|info| proc_of(&info)).collect()
+}
+
+fn user_infos() -> impl Iterator<Item = libc::proc_bsdinfo> {
     // SAFETY: appels libproc avec des tampons dont la taille est exacte.
     let pids = unsafe {
         let estimate = libc::proc_listallpids(std::ptr::null_mut(), 0).max(0) as usize;
@@ -83,17 +91,40 @@ pub fn user_procs() -> Vec<Proc> {
         pids
     };
     let uid = unsafe { libc::getuid() };
-    pids.into_iter()
-        .filter(|&pid| pid > 0)
-        .filter_map(proc_and_owner)
-        .filter(|p| p.1 == uid)
-        .map(|p| p.0)
-        .collect()
+    pids.into_iter().filter(|&pid| pid > 0).filter_map(bsd_info).filter(move |info| info.pbi_uid == uid)
 }
 
-/// Ports TCP sur lesquels écoutent ces processus.
-pub fn listeners(pids: impl Iterator<Item = Pid>) -> HashMap<Pid, Vec<Listener>> {
-    pids.map(|pid| (pid, listeners_of(pid))).filter(|(_, l)| !l.is_empty()).collect()
+/// Un programme en cours : le nom change si le processus en exécute un autre.
+#[derive(PartialEq)]
+struct Program {
+    started_us: u64,
+    name: [libc::c_char; 16],
+}
+
+thread_local! {
+    /// Programmes déjà triés par `listening`, et s'ils sont gardés.
+    static SORTED: RefCell<HashMap<Pid, (Program, bool)>> = RefCell::default();
+}
+
+/// Ports TCP en écoute, pour les seuls programmes dont `keep` accepte le chemin.
+/// Lire les chemins et les fichiers ouverts est de loin le plus coûteux : chaque
+/// programme n'est trié qu'une fois, et un navigateur n'est jamais fouillé.
+/// `keep` doit donc toujours donner la même réponse.
+pub fn listening(keep: fn(&Path) -> bool) -> Vec<(Pid, Listener)> {
+    SORTED.with_borrow_mut(|sorted| {
+        let mut before = std::mem::take(sorted);
+        for info in user_infos() {
+            let Proc { pid, started_us, .. } = proc_of(&info);
+            let program = Program { started_us, name: info.pbi_comm };
+            let known = before.remove(&pid).filter(|(p, _)| *p == program).map(|(_, kept)| kept);
+            // Un chemin illisible sera relu la fois suivante.
+            if let Some(kept) = known.or_else(|| Some(keep(&exe_path(pid)?))) {
+                sorted.insert(pid, (program, kept));
+            }
+        }
+        let kept = sorted.iter().filter(|(_, (_, kept))| *kept);
+        kept.flat_map(|(&pid, _)| listeners_of(pid).into_iter().map(move |l| (pid, l))).collect()
+    })
 }
 
 fn listeners_of(pid: pid_t) -> Vec<Listener> {
@@ -111,14 +142,10 @@ fn listeners_of(pid: pid_t) -> Vec<Listener> {
         fds.truncate(n.max(0) as usize / entry);
         fds
     };
-    let mut found: Vec<Listener> = fds
-        .iter()
+    fds.iter()
         .filter(|fd| fd.proc_fdtype == PROX_FDTYPE_SOCKET)
         .filter_map(|fd| socket_listener(pid, fd.proc_fd))
-        .collect();
-    found.sort();
-    found.dedup();
-    found
+        .collect()
 }
 
 fn socket_listener(pid: pid_t, fd: i32) -> Option<Listener> {
