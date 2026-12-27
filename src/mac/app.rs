@@ -14,9 +14,10 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate,
     NSCellImagePosition, NSComboBox, NSControlTextEditingDelegate, NSEventMask, NSEventModifierFlags,
-    NSEventType, NSImage, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString,
-    NSPopoverDelegate, NSStatusBar, NSStatusItem, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSVariableStatusItemLength, NSView, NSWindowDelegate,
+    NSEventType, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSModalResponseOK, NSOpenPanel,
+    NSPasteboard, NSPasteboardTypeString, NSPopoverDelegate, NSStatusBar, NSStatusItem, NSTableColumn,
+    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSVariableStatusItemLength, NSView,
+    NSWindowDelegate,
 };
 use objc2_foundation::{
     NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -33,6 +34,9 @@ const WEBSITE: &str = "https://vigie.toevenstay.com";
 /// toujours un : l'intervalle long ne concerne que le compteur de l'icône.
 const REFRESH_VISIBLE: f64 = 2.0;
 const REFRESH_HIDDEN: f64 = 10.0;
+
+/// Taille du symbole dans la barre de menus, en points : la hauteur des icônes de macOS.
+const ICON_SIZE: f64 = 15.0;
 
 thread_local! {
     /// N'existe que sur le thread principal, pour les retours d'actions.
@@ -379,6 +383,11 @@ impl Delegate {
                 ns_string!("server.rack"),
                 Some(&NSString::from_str(t("Serveurs de développement", "Dev servers"))),
             );
+            // Par défaut, ses traits fins paraissent gris et petits à côté des icônes de macOS.
+            // SAFETY: constante exportée par AppKit.
+            let weight = unsafe { NSFontWeightSemibold };
+            let style = NSImageSymbolConfiguration::configurationWithPointSize_weight(ICON_SIZE, weight);
+            let image = image.and_then(|i| i.imageWithSymbolConfiguration(&style));
             button.setImage(image.as_deref());
             button.setImagePosition(NSCellImagePosition::ImageLeading);
             // SAFETY: `clickIcon:` existe, et le délégué vit autant que l'app.
