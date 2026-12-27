@@ -40,6 +40,13 @@ impl Key {
         let dir = if cfg!(windows) { dir.to_string_lossy().to_lowercase().into() } else { dir.to_path_buf() };
         Key { dir, command: canonical(args).join(" ") }
     }
+
+    /// Le script lancé par un gestionnaire de paquets : `dev:web` pour `pnpm run dev:web`.
+    pub fn script(&self) -> Option<&str> {
+        let mut words = self.command.split(' ');
+        let manager = words.next().filter(|w| PACKAGE_MANAGERS.contains(w));
+        manager.and(words.next()).filter(|w| !w.starts_with('-'))
+    }
 }
 
 impl Launch {

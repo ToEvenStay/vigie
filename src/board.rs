@@ -236,7 +236,11 @@ impl Board {
             if owners.contains(&Some(*place)) || places.iter().filter(|p| same(p.1)).count() > 1 {
                 continue;
             }
-            let here = |s: &Server| s.kind == launch.kind && s.chain.iter().any(|k| k.dir == key.dir);
+            let here = |s: &Server| {
+                s.kind == launch.kind
+                    && s.chain.iter().any(|k| k.dir == key.dir)
+                    && !is_sibling(s, launch, key)
+            };
             let mut found = (0..self.servers.len()).filter(|&s| here(&self.servers[s]));
             if let (Some(only), None) = (found.next(), found.next())
                 && owners[only].is_none()
@@ -426,6 +430,16 @@ impl Board {
     }
 }
 
+/// Vrai pour une autre app du même projet : autre script (`dev:web` et
+/// `dev:admin`) ou autre sous-dossier (`apps/web` et `apps/admin`).
+fn is_sibling(server: &Server, launch: &Launch, key: &Key) -> bool {
+    let mut scripts = server.chain.iter().filter(|k| k.dir == key.dir).filter_map(Key::script).peekable();
+    let other_script =
+        key.script().is_some_and(|script| scripts.peek().is_some() && scripts.all(|s| s != script));
+    let other_dir = matches!((&server.subdir, &launch.subdir), (Some(a), Some(b)) if a != b);
+    other_script || other_dir
+}
+
 fn read(file: &Path) -> Vec<Launch> {
     let Ok(bytes) = std::fs::read(file) else {
         return Vec::new();
@@ -564,6 +578,34 @@ mod tests {
         board.add(favorite).unwrap();
         board.update(vec![server(7, "/a", "Vite", "pnpm dev")]);
         assert_eq!(board.favorites[0].kind, "Vite");
+    }
+
+    #[test]
+    fn ne_confond_pas_deux_apps_du_meme_projet() {
+        let web = server(1, "/a", "Vite", "pnpm dev:web");
+        let admin = server(2, "/a", "Vite", "pnpm run dev:admin");
+        let mut board = Board::default();
+        board.add(Launch::of(&web).unwrap()).unwrap();
+        board.update(vec![admin.clone()]);
+        assert_eq!(shown(&board), ["*a Stopped", "2"]);
+        // Son étoile l'ajoute, sans retirer l'autre.
+        board.toggle_server(&admin).unwrap();
+        assert_eq!(shown(&board), ["*a Stopped", "*2"]);
+        board.update(vec![]);
+        assert_eq!(shown(&board), ["*a Stopped", "*a Stopped"]);
+        // Seul en favori, le même script lancé par un autre outil est reconnu.
+        board.toggle_launch(LaunchId::Favorite(1)).unwrap();
+        board.update(vec![server(3, "/a", "Vite", "npm run dev:web")]);
+        assert_eq!(shown(&board), ["*3", "a Stopped"]);
+
+        // Lancées sans script, elles se distinguent par leur sous-dossier.
+        let mut web = server(4, "/a", "Vite", "node vite.js web");
+        let mut admin = server(5, "/a", "Vite", "node vite.js admin");
+        (web.subdir, admin.subdir) = (Some("apps/web".into()), Some("apps/admin".into()));
+        board = Board::default();
+        board.add(Launch::of(&web).unwrap()).unwrap();
+        board.update(vec![admin]);
+        assert_eq!(shown(&board), ["*a Stopped", "5"]);
     }
 
     #[test]
