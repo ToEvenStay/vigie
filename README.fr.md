@@ -9,23 +9,14 @@ si vous préférez.
 
 ## Installer
 
-**macOS** 14.4 ou plus récent, Apple Silicon :
-
-```sh
-curl -fsSL https://vigie.toevenstay.com/install.sh | sh
-```
-
-Ou téléchargez [Vigie.dmg](https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg)
-et glissez Vigie dans Applications. L'app n'est pas signée par un compte
-développeur Apple payant : macOS bloque la première ouverture d'une copie
-téléchargée par le navigateur. Autorisez-la dans Réglages Système, Confidentialité
-et sécurité, « Ouvrir quand même ».
-
 **Windows** 10 ou 11, 64 bits : lancez
 [Vigie-Setup.exe](https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe).
 L'installation se fait pour votre compte, sans droits administrateur. Il n'est pas
 signé non plus : si SmartScreen intervient, cliquez sur « Informations
 complémentaires », puis « Exécuter quand même ».
+
+**macOS** : Vigie fait maintenant partie de [Timonerie](https://timonerie.toevenstay.com),
+qui s'occupe aussi de la barre des menus et du Dock, et reprend vos favoris.
 
 ## Ce qu'elle fait
 

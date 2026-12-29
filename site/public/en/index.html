@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vigie: your local dev servers, one click away</title>
-<meta name="description" content="A small, free and open source app for Mac and Windows that shows the dev servers running on your computer, opens them and stops them.">
+<meta name="description" content="A small, free and open source app for Windows that shows the dev servers running on your computer, opens them and stops them.">
 <link rel="canonical" href="https://vigie.toevenstay.com/en/">
 <link rel="alternate" hreflang="fr" href="https://vigie.toevenstay.com/">
 <link rel="alternate" hreflang="en" href="https://vigie.toevenstay.com/en/">
 <link rel="alternate" hreflang="x-default" href="https://vigie.toevenstay.com/en/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Vigie: your local dev servers, one click away">
-<meta property="og:description" content="A small, free and open source app for Mac and Windows that shows the dev servers running on your computer, opens them and stops them.">
+<meta property="og:description" content="A small, free and open source app for Windows that shows the dev servers running on your computer, opens them and stops them.">
 <meta property="og:url" content="https://vigie.toevenstay.com/en/">
 <meta property="og:image" content="https://vigie.toevenstay.com/og-en.png?v=4cebde86">
 <meta name="twitter:card" content="summary_large_image">
@@ -38,7 +38,7 @@
 <h1>A lookout for your ports.</h1>
 <p class="lead">Vigie shows the dev servers running on your computer. One click to open, stop or start them.</p>
 <p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Install Vigie</a><a href="https://github.com/ToEvenStay/vigie">View the code</a></p>
-<p class="note">Free and open source, for Mac and Windows.</p>
+<p class="note">Free and open source, for Windows.</p>
 </div>
 <section class="demo" aria-label="Vigie demo" data-many="% servers running" data-one="1 server running" data-none="No servers running" data-stopping="Stopping…" data-stopped="“%” has stopped." data-opened="In the app, % would open in your browser." data-hint="A demo: try stopping a server.">
 <div class="window">
@@ -60,9 +60,9 @@
 </div>
 
 <div class="wrap verbs">
-<section class="verb"><h2>See</h2><div><p>Project, framework, Git branch, port, memory and uptime. No more guessing what is holding port 3000.</p><p>The list keeps itself up to date. On Mac, it opens under the menu bar icon and stays out of the Dock; on Windows, from the icon near the clock. Your other apps stay out of it.</p></div></section>
+<section class="verb"><h2>See</h2><div><p>Project, framework, Git branch, port, memory and uptime. No more guessing what is holding port 3000.</p><p>The list keeps itself up to date. It opens from the icon near the clock. Your other apps stay out of it.</p></div></section>
 <section class="verb"><h2>Open</h2><div><p>The right address opens in your browser, http or https depending on the server.</p><p>Right-click to open the project folder, or to go back to the app it was started from, be it a terminal or an editor.</p></div></section>
-<section class="verb"><h2>Stop</h2><div><p>Vigie stops the server and whatever launched it, such as <code>npm run dev</code>, so it does not come straight back.</p><p>Your terminal and editor stay open. On Mac, the server gets three seconds to shut down cleanly; on Windows, it is cut off right away.</p></div></section>
+<section class="verb"><h2>Stop</h2><div><p>Vigie stops the server and whatever launched it, such as <code>npm run dev</code>, so it does not come straight back.</p><p>Your terminal and editor stay open. The server is cut off right away.</p></div></section>
 <section class="verb"><h2>Start</h2><div><p>A star keeps your projects at the top of the list, running or not. One click starts them with their own command, in their own folder.</p><p>Never started it before? Add its folder: Vigie finds the command, such as <code>pnpm run dev</code>. Its output shows in a terminal.</p></div></section>
 </div>
 
@@ -71,8 +71,8 @@
 <h2>Install Vigie</h2>
 <p>Vigie is not signed with a paid certificate, so your system shows a warning the first time you open it. You only need to get past it once.</p>
 <div class="ways">
-<div><h3>On Mac</h3><p>Apple Silicon, macOS 14.4 or later.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg"><svg aria-hidden="true"><use href="#down"/></svg>Download for Mac</a><ol><li>Open <code>Vigie.dmg</code> and drag Vigie to Applications.</li><li>Open Vigie. macOS shows a warning: dismiss it.</li><li>In System Settings, Privacy &amp; Security, click “Open Anyway”.</li></ol><p>Or in the Terminal, with no warning:</p><div class="command"><pre id="command">curl -fsSL https://vigie.toevenstay.com/install.sh | sh</pre><button type="button" data-copy="Copied">Copy</button></div><p>The command downloads the latest version from GitHub, verifies its checksum and copies it to Applications. <a href="/install.sh">Read the script</a></p></div>
 <div><h3>On Windows</h3><p>Windows 10 or 11, 64-bit.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a><ol><li>Open <code>Vigie-Setup.exe</code>.</li><li>If a blue screen appears, click “More info”, then “Run anyway”.</li><li>Follow the installer. It does not need administrator rights.</li></ol><p>The icon sits near the clock, sometimes behind the small arrow. Drag it to the taskbar to keep it visible.</p></div>
+<div><h3>On Mac</h3><p>Vigie is now part of Timonerie, which also looks after the menu bar and the Dock. Your favorites come along the first time you open it.</p><a class="button" href="https://timonerie.toevenstay.com/en/">See Timonerie</a></div>
 </div>
 </div>
 </section>
@@ -88,6 +88,6 @@
 </section>
 
 <footer><div class="wrap"><span>MIT licensed</span><a href="https://github.com/ToEvenStay/vigie">GitHub</a><a href="https://toevenstay.com">By ToEvenStay</a></div></footer>
-<script src="/demo.js?v=28b169a7" type="module"></script>
+<script src="/demo.js?v=a76ef686" type="module"></script>
 </body>
 </html>

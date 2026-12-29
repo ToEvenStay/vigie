@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vigie : vos serveurs de développement, à portée de clic</title>
-<meta name="description" content="Petite app gratuite et open source, pour Mac et Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
+<meta name="description" content="Petite app gratuite et open source, pour Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
 <link rel="canonical" href="https://vigie.toevenstay.com/">
 <link rel="alternate" hreflang="fr" href="https://vigie.toevenstay.com/">
 <link rel="alternate" hreflang="en" href="https://vigie.toevenstay.com/en/">
 <link rel="alternate" hreflang="x-default" href="https://vigie.toevenstay.com/en/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Vigie : vos serveurs de développement, à portée de clic">
-<meta property="og:description" content="Petite app gratuite et open source, pour Mac et Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
+<meta property="og:description" content="Petite app gratuite et open source, pour Windows, qui montre les serveurs de développement lancés sur votre ordinateur, les ouvre et les arrête.">
 <meta property="og:url" content="https://vigie.toevenstay.com/">
 <meta property="og:image" content="https://vigie.toevenstay.com/og-fr.png?v=fa4f7ff3">
 <meta name="twitter:card" content="summary_large_image">
@@ -38,7 +38,7 @@
 <h1>Une vigie pour vos ports.</h1>
 <p class="lead">Vigie montre les serveurs de développement lancés sur votre ordinateur. Un clic pour les ouvrir, les arrêter ou les relancer.</p>
 <p class="actions"><a class="button" href="#install"><svg aria-hidden="true"><use href="#down"/></svg>Installer Vigie</a><a href="https://github.com/ToEvenStay/vigie">Voir le code</a></p>
-<p class="note">Gratuit et open source, pour Mac et Windows.</p>
+<p class="note">Gratuit et open source, pour Windows.</p>
 </div>
 <section class="demo" aria-label="Démo de Vigie" data-many="% serveurs en cours" data-one="1 serveur en cours" data-none="Aucun serveur en cours" data-stopping="Arrêt en cours…" data-stopped="« % » est arrêté." data-opened="Dans l’app, % s’ouvrirait dans votre navigateur." data-hint="Une démo : essayez d’arrêter un serveur.">
 <div class="window">
@@ -60,9 +60,9 @@
 </div>
 
 <div class="wrap verbs">
-<section class="verb"><h2>Voir</h2><div><p>Le projet, le framework, la branche Git, le port, la mémoire et la durée. Fini de chercher ce qui occupe le port 3000.</p><p>La liste se met à jour seule. Sur Mac, elle s’ouvre sous l’icône de la barre de menus, sans rien ajouter au Dock ; sous Windows, depuis l’icône près de l’horloge. Vos autres apps n’y figurent pas.</p></div></section>
+<section class="verb"><h2>Voir</h2><div><p>Le projet, le framework, la branche Git, le port, la mémoire et la durée. Fini de chercher ce qui occupe le port 3000.</p><p>La liste se met à jour seule. Elle s’ouvre depuis l’icône près de l’horloge. Vos autres apps n’y figurent pas.</p></div></section>
 <section class="verb"><h2>Ouvrir</h2><div><p>La bonne adresse s’ouvre dans votre navigateur, en http ou en https selon le serveur.</p><p>Un clic droit permet aussi d’ouvrir le dossier du projet, ou de revenir à l’app d’où il a été lancé : terminal, éditeur.</p></div></section>
-<section class="verb"><h2>Arrêter</h2><div><p>Vigie arrête le serveur et ce qui l’a lancé, comme <code>npm run dev</code>. Il ne redémarre donc pas tout seul.</p><p>Votre terminal et votre éditeur restent ouverts. Sur Mac, le serveur a trois secondes pour se fermer proprement ; sous Windows, il est coupé tout de suite.</p></div></section>
+<section class="verb"><h2>Arrêter</h2><div><p>Vigie arrête le serveur et ce qui l’a lancé, comme <code>npm run dev</code>. Il ne redémarre donc pas tout seul.</p><p>Votre terminal et votre éditeur restent ouverts. Le serveur, lui, est coupé tout de suite.</p></div></section>
 <section class="verb"><h2>Lancer</h2><div><p>Une étoile garde vos projets en haut de la liste, en marche ou non. Un clic les lance avec leur commande, dans leur dossier.</p><p>Un projet jamais lancé ? Ajoutez son dossier : Vigie trouve la commande, comme <code>pnpm run dev</code>. Ses messages s’affichent dans un terminal.</p></div></section>
 </div>
 
@@ -71,8 +71,8 @@
 <h2>Installer Vigie</h2>
 <p>Vigie n’est pas signée par un certificat payant. Votre système affiche donc un avertissement à la première ouverture, à passer une seule fois.</p>
 <div class="ways">
-<div><h3>Sur Mac</h3><p>Apple Silicon, macOS 14.4 ou plus récent.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg"><svg aria-hidden="true"><use href="#down"/></svg>Télécharger pour Mac</a><ol><li>Ouvrez <code>Vigie.dmg</code> et glissez Vigie dans Applications.</li><li>Ouvrez Vigie. macOS affiche un avertissement : fermez-le.</li><li>Dans Réglages Système, Confidentialité et sécurité, cliquez sur « Ouvrir quand même ».</li></ol><p>Ou dans le Terminal, sans avertissement :</p><div class="command"><pre id="command">curl -fsSL https://vigie.toevenstay.com/install.sh | sh</pre><button type="button" data-copy="Copié">Copier</button></div><p>La commande télécharge la dernière version depuis GitHub, vérifie son empreinte et la copie dans Applications. <a href="/install.sh">Lire le script</a></p></div>
 <div><h3>Sous Windows</h3><p>Windows 10 ou 11, 64 bits.</p><a class="button" href="https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Télécharger pour Windows</a><ol><li>Ouvrez <code>Vigie-Setup.exe</code>.</li><li>Si un écran bleu apparaît, cliquez sur « Informations complémentaires », puis « Exécuter quand même ».</li><li>Suivez l’installation. Elle ne demande pas de droits administrateur.</li></ol><p>L’icône se trouve près de l’horloge, parfois derrière la petite flèche. Glissez-la dans la barre des tâches pour la garder visible.</p></div>
+<div><h3>Sur Mac</h3><p>Vigie fait maintenant partie de Timonerie, qui s’occupe aussi de la barre des menus et du Dock. Vos favoris sont repris à la première ouverture.</p><a class="button" href="https://timonerie.toevenstay.com/">Voir Timonerie</a></div>
 </div>
 </div>
 </section>
@@ -88,6 +88,6 @@
 </section>
 
 <footer><div class="wrap"><span>Code sous licence MIT</span><a href="https://github.com/ToEvenStay/vigie">GitHub</a><a href="https://toevenstay.com">Par ToEvenStay</a></div></footer>
-<script src="/demo.js?v=28b169a7" type="module"></script>
+<script src="/demo.js?v=a76ef686" type="module"></script>
 </body>
 </html>

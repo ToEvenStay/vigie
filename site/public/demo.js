@@ -52,16 +52,3 @@ demo.addEventListener("click", (event) => {
 		list.querySelector(".stop").focus({ preventScroll: true });
 	}
 });
-
-const copy = document.querySelector("[data-copy]");
-copy.addEventListener("click", async () => {
-	const label = copy.textContent;
-	try {
-		await navigator.clipboard.writeText(document.querySelector("#command").textContent);
-		copy.textContent = copy.dataset.copy;
-	} catch {
-		getSelection().selectAllChildren(document.querySelector("#command"));
-		return;
-	}
-	setTimeout(() => (copy.textContent = label), 2000);
-});

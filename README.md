@@ -8,21 +8,13 @@ bar (or the notification area), out of the Dock, and in a window if you prefer.
 
 ## Install
 
-**macOS** 14.4 or later, Apple Silicon:
-
-```sh
-curl -fsSL https://vigie.toevenstay.com/install.sh | sh
-```
-
-Or download [Vigie.dmg](https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie.dmg)
-and drag Vigie to Applications. The app is not signed with a paid Apple developer
-account, so macOS blocks the first launch of a copy downloaded in a browser: allow
-it in System Settings, Privacy & Security, "Open Anyway".
-
 **Windows** 10 or 11, 64-bit: run
 [Vigie-Setup.exe](https://github.com/ToEvenStay/vigie/releases/latest/download/Vigie-Setup.exe).
 It installs for your user, without administrator rights. It is not signed either:
 if SmartScreen steps in, click "More info", then "Run anyway".
+
+**macOS**: Vigie is now part of [Timonerie](https://timonerie.toevenstay.com/en/), which
+also looks after the menu bar and the Dock, and picks up your favorites.
 
 ## What it does
 
